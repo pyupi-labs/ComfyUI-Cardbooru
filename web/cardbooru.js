@@ -1,7 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { styleButton } from "./button_style.js";
-import { closeOnBackdropClick, forwardWidgetWheel } from "./dialog.js";
+import { closeOnBackdropClick, forwardWidgetWheel, showCenteredDialog } from "./dialog.js";
 
 const normalize = (text) => text.normalize("NFKC").replaceAll("_", " ").trim().replace(/\s+/g, " ").toLowerCase();
 const displayPath = (path) => path.replaceAll("/", "\\");
@@ -381,7 +381,7 @@ app.registerExtension({
                     selectPath(matches[0]);
                 };
                 dialog.onclose = () => { dialog.remove(); if (picker === dialog) picker = null; };
-                document.body.append(dialog); render(); dialog.showModal(); search.focus();
+        document.body.append(dialog); render(); showCenteredDialog(dialog); search.focus();
             }
             open.onclick = async () => { if (await load()) showPicker(); };
             const cardClick = selected.onClick;
