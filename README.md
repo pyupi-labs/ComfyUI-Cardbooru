@@ -56,7 +56,17 @@ Aesthetic uses the general Anima guidance. Denoise is editable from 0.0 to 1.0 a
 
 ### Cardbooru · Image Size
 
-**Cardbooru · Image Size** provides `width` and `height` as integer outputs. Connect them to the corresponding inputs on a latent image node. Edit either dimension directly or click **Swap** to reverse the orientation.
+**Cardbooru · Image Size** provides `width` and `height` as integer outputs. Connect them to the corresponding inputs on a latent image node. Edit either dimension directly or click **Swap Resolution** to reverse the orientation.
+
+Optionally connect an **IMAGE** input. With **use_image_size** enabled, execution outputs the image's exact dimensions and updates the node's fields. Image dimensions are available after the workflow runs, not immediately when a cable is connected. Manual dimension/MP edits, ratio choices, presets, or Swap Resolution disable image sizing; enable the switch again to read the image on the next run. With no image connected, width and height are used as usual.
+
+**divisible_by** offers 8, 16, 32 (default), and 64. MP scaling rounds each dimension to the selected multiple, so the actual area and aspect ratio can differ slightly from the target. Changing the divisor also aligns the current dimensions. Manual dimensions, original presets, and dimensions read from images remain exact until MP or divisor changes. The chosen target ratio is preserved through repeated scaling and workflow saves.
+
+Change **megapixel** to resize both dimensions immediately while keeping their aspect ratio (within integer pixel rounding). The control uses steps of 0.1 MP and rounds typed values to one decimal. Editing dimensions or selecting a preset updates the MP value automatically. Workflows continue to save and execute the resulting width and height.
+
+The visual order is **megapixel**, **width**, **height**, **aspect_ratio**, then **Presets** and **Swap**. Ratios have descriptive names, such as Square, Classic Portrait, Widescreen, and Ultrawide. Choosing one loads the lowest existing preset dimensions matching that ratio, including rotated dimensions: for example, 3:4 uses 768x1024 and 2:3 uses 832x1248. Other ratios use calculated references with an exact ratio, dimensions divisible by 32, and an area near or below 1 MP. These are practical starting points, not official Anima resolution buckets. Changing MP then keeps the selected ratio. Manual dimensions and presets detect matching ratios automatically; other proportions display **Custom** and keep their own ratio. These extra ratio choices do not add resolution presets.
+
+The Anima model card states a working resolution range of 512 squared to 1536 squared pixels (about 0.26 to 2.36 MP); it does not specify a mandatory 1.0 to 1.6 MP range or an optimal resolution for every aspect ratio.
 
 **Presets** groups Anima-oriented sizes under **Speed**, **Good**, **Okay**, and **Heavy**. Each row shows the aspect ratio, first-pass dimensions, 1.25× dimensions, and first-pass megapixels. Selecting a row sets the first-pass size. The larger dimensions are a planning reference for a separate upscale step. The groups are practical workflow presets. See the [Anima model card](https://huggingface.co/circlestone-labs/Anima#user-content-generation-settings) for the model's resolution guidance.
 
@@ -69,6 +79,12 @@ Selecting an image loads its prompts automatically. Edits in either field are us
 The loader supports ComfyUI execution `prompt` metadata and A1111 `parameters`. It follows sampler connections through supported text and conditioning nodes. If an image contains several sampling stages, open the advanced options and use `sampler_id` to select the stage listed in the status. Unsupported nodes and missing metadata can limit recovery, and saved Cardbooru text may be reported as a snapshot.
 
 ## Concatenate
+
+In **Clean** and **Clean Advanced**, **Preview** shows the exact last executed text. Hover over a block or its label below the text to highlight both. Compact lines and continuous hover across line gaps avoid flicker. The palette is selected for the entire preview: source labels starting with Negative select a muted red prefix (#70474B) and dark red Negative blocks (#553333); labels starting with Positive select a gold prefix and green Positive blocks (#335533). If both types occur, or neither is identified, a simple neutral palette is used. Combined Cardbooru Positive + Negative titles do not select a palette on their own. Character blocks keep their girl/plum, boy/blue, other/violet, or multiple/bronze colors. Colors appear only on hover. **Copy** and **Close** sit at the bottom left; Copy copies the exact executed string without colors or labels.
+
+Block metadata is captured during execution and follows underscore cleanup, comma cleanup, and merged character counts. Nested plain Cardbooru x3/x4 concatenators can be split when their source strings can be reconstructed exactly from the execution graph (including edited Cardbooru prompts and simple string nodes). Unrecognized or transformed upstream sources remain a single input block. The output sent downstream is unchanged. Run the workflow again after upgrading or changing prompts to refresh both text and source blocks.
+
+Repeated character blocks use four shades within their own color family: pink for girls, blue for boys, violet for other characters, and bronze for multiple characters. Each family starts with its original color and advances independently; after four blocks its shades repeat. All fragments of one source share a shade, including the matching legend label.
 
 ### Concatenate · Clean Advanced
 
