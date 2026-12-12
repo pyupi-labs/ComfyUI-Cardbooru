@@ -11,13 +11,15 @@ from PIL import Image, ImageOps
 from server import PromptServer
 
 from .core import catalog, contained, describe, identity, read_card, read_metadata, resolve_root
-from .text_nodes import CardbooruConcatenateAnima, CardbooruConcatenateSpaces
+from .text_nodes import CardbooruConcatenateClean, CardbooruConcatenateCleanAdvanced
 from .text_nodes import CardbooruConcatenateAnima3, CardbooruConcatenateAnima3Advanced
-from .text_nodes import CardbooruConcatenate3, CardbooruConcatenate4
+from .text_nodes import CardbooruConcatenateX3, CardbooruConcatenateX4
 from .text_nodes import split_prompt_fields
 from .image_prompt_node import CardbooruLoadImagePrompts, prepare_prompts
-from .control_panel import CardbooruControlPanel
+from .control_panel import CardbooruControlPanel, identify_model_file
 from .image_size import CardbooruImageSize
+from .image_selector import CardbooruImageSelector
+from .node_ids import register_legacy_nodes
 
 WEB_DIRECTORY = './web'
 
@@ -86,7 +88,7 @@ class CardbooruPositive:
         return float('nan')
 
 
-class CardbooruPrompts(CardbooruPositive):
+class CardbooruPositiveNegative(CardbooruPositive):
     DESCRIPTION = 'Get the positive and negative prompts from a character card.'
     FUNCTION = 'prompts'
     RETURN_TYPES = ('STRING', 'STRING')
@@ -114,35 +116,50 @@ class CardbooruPrompts(CardbooruPositive):
 
 
 NODE_CLASS_MAPPINGS = {
+    'CardbooruImageSelector': CardbooruImageSelector,
     'CardbooruControlPanel': CardbooruControlPanel,
     'CardbooruImageSize': CardbooruImageSize,
-    'CardbooruConcatenate3': CardbooruConcatenate3,
-    'CardbooruConcatenate4': CardbooruConcatenate4,
+    'CardbooruConcatenateX3': CardbooruConcatenateX3,
+    'CardbooruConcatenateX4': CardbooruConcatenateX4,
     'CardbooruPositive': CardbooruPositive,
-    'CardbooruPrompts': CardbooruPrompts,
-    'CardbooruConcatenateSpaces': CardbooruConcatenateSpaces,
-    'CardbooruConcatenateAnima': CardbooruConcatenateAnima,
+    'CardbooruPositiveNegative': CardbooruPositiveNegative,
+    'CardbooruConcatenateCleanAdvanced': CardbooruConcatenateCleanAdvanced,
+    'CardbooruConcatenateClean': CardbooruConcatenateClean,
     'CardbooruConcatenateAnima3': CardbooruConcatenateAnima3,
     'CardbooruConcatenateAnima3Advanced': CardbooruConcatenateAnima3Advanced,
     'CardbooruLoadImagePrompts': CardbooruLoadImagePrompts,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
+    'CardbooruImageSelector': 'Cardbooru · Image Selector',
     'CardbooruControlPanel': 'Cardbooru · Control Panel',
     'CardbooruImageSize': 'Cardbooru · Image Size',
-    'CardbooruConcatenate3': 'Concatenate · x3',
-    'CardbooruConcatenate4': 'Concatenate · x4',
+    'CardbooruConcatenateX3': 'Concatenate · x3',
+    'CardbooruConcatenateX4': 'Concatenate · x4',
     'CardbooruPositive': 'Cardbooru · Positive',
-    'CardbooruPrompts': 'Cardbooru · Positive + Negative',
-    'CardbooruConcatenateSpaces': 'Concatenate · Clean Advanced',
-    'CardbooruConcatenateAnima': 'Concatenate · Clean',
+    'CardbooruPositiveNegative': 'Cardbooru · Positive + Negative',
+    'CardbooruConcatenateCleanAdvanced': 'Concatenate · Clean Advanced',
+    'CardbooruConcatenateClean': 'Concatenate · Clean',
     'CardbooruConcatenateAnima3': 'Concatenate · Anima 3',
     'CardbooruConcatenateAnima3Advanced': 'Concatenate · Anima 3 Advanced',
     'CardbooruLoadImagePrompts': 'Cardbooru · Load Image + Prompts',
 }
 
+register_legacy_nodes(NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS)
+# Python callers of earlier versions retain the same behavior.
+CardbooruPrompts = CardbooruPositiveNegative
+
 
 def root_for(request):
     return resolve_root(request.query.get('root', ''))
+
+
+@PromptServer.instance.routes.get('/cardbooru/model-info')
+async def model_info(request):
+    try:
+        result = await asyncio.to_thread(identify_model_file, request.query.get('filename', ''))
+        return web.json_response(result, headers={'Cache-Control': 'no-store'})
+    except (ValueError, OSError) as exc:
+        return web.json_response({'error': str(exc)}, status=400, headers={'Cache-Control': 'no-store'})
 
 
 @PromptServer.instance.routes.get('/cardbooru/image-prompts')

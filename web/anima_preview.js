@@ -1,6 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { styleButton } from "./button_style.js";
 import { closeOnBackdropClick, showCenteredDialog } from "./dialog.js";
+import { canonicalNodeId } from "./node_ids.js";
 
 const characterColors = {
     "#702B59": ["#702B59", "#934472", "#5D2048", "#AC5A88"],
@@ -105,12 +106,17 @@ function renderBlocks(surface, legend, text, blocks) {
     }
 }
 
+const registeredPreviewTypes = new WeakSet();
+
 app.registerExtension({
     name: "cardbooru.animaPreview",
     async beforeRegisterNodeDef(nodeType, nodeData) {
-        const cleanPreview = ["CardbooruConcatenateAnima", "CardbooruConcatenateSpaces"].includes(nodeData.name);
+        nodeData = {...nodeData, name: canonicalNodeId(nodeData.name)};
+        const cleanPreview = ["CardbooruConcatenateClean", "CardbooruConcatenateCleanAdvanced"].includes(nodeData.name);
         const imageLoader = nodeData.name === "CardbooruLoadImagePrompts";
         if (!cleanPreview && !imageLoader && nodeData.name !== "CardbooruConcatenateAnima3Advanced") return;
+        if (registeredPreviewTypes.has(nodeType)) return;
+        registeredPreviewTypes.add(nodeType);
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);

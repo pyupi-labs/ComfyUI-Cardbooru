@@ -5,8 +5,9 @@ import struct
 import zlib
 
 from PIL import Image
+from .node_ids import canonical_node_id
 
-from .text_nodes import (CardbooruConcatenateSpaces, CardbooruConcatenateAnima,
+from .text_nodes import (CardbooruConcatenateCleanAdvanced, CardbooruConcatenateClean,
                          CardbooruConcatenateAnima3, CardbooruConcatenateAnima3Advanced)
 
 
@@ -59,8 +60,8 @@ class GraphReader:
         if not isinstance(node, dict) or not isinstance(node.get('inputs'), dict):
             raise PromptReadError(f'Missing node or inputs: {node_id}')
         seen = seen | {node_id}
-        kind, inputs = node.get('class_type'), node['inputs']
-        if slot != 0 and kind not in ('CardbooruPrompts', 'CardbooruLoadImagePrompts', 'LoadImageX', 'OnlyLoadImagesWithMetadata'):
+        kind, inputs = canonical_node_id(node.get('class_type')), node['inputs']
+        if slot != 0 and kind not in ('CardbooruPositiveNegative', 'CardbooruLoadImagePrompts', 'LoadImageX', 'OnlyLoadImagesWithMetadata'):
             raise PromptReadError(f'Unsupported output slot {slot} on {kind}')
         text = lambda key, default='': self.text(inputs.get(key, default), seen)
         value = lambda key, default=False: self.value(inputs.get(key, default), seen)
@@ -68,8 +69,8 @@ class GraphReader:
             return text('value')
         if kind == 'String Literal':
             return text('string')
-        if kind in ('CardbooruConcatenate3', 'CardbooruConcatenate4'):
-            keys = ('string_a', 'string_b', 'string_c') + (('string_d',) if kind == 'CardbooruConcatenate4' else ())
+        if kind in ('CardbooruConcatenateX3', 'CardbooruConcatenateX4'):
+            keys = ('string_a', 'string_b', 'string_c') + (('string_d',) if kind == 'CardbooruConcatenateX4' else ())
             return text('delimiter').join(text(key) for key in keys)
         if kind in ('CardbooruConcatenateAnima3', 'CardbooruConcatenateAnima3Advanced'):
             args = (text('string_a'), text('string_b'), text('string_c'), text('delimiter'))
@@ -78,20 +79,20 @@ class GraphReader:
             return CardbooruConcatenateAnima3Advanced().concatenate(*args,
                         preserve_score_tags=value('preserve_score_tags', True),
                         clean_commas=value('clean_commas', True))[0]
-        if kind in ('StringConcatenate', 'CardbooruConcatenateSpaces', 'CardbooruConcatenateAnima'):
+        if kind in ('StringConcatenate', 'CardbooruConcatenateCleanAdvanced', 'CardbooruConcatenateClean'):
             a, b, delimiter = text('string_a'), text('string_b'), text('delimiter')
             if kind == 'StringConcatenate':
                 return a + delimiter + b
-            if kind == 'CardbooruConcatenateAnima':
-                return CardbooruConcatenateAnima().concatenate(a, b, delimiter)[0]
-            return CardbooruConcatenateSpaces().concatenate(a, b, delimiter,
+            if kind == 'CardbooruConcatenateClean':
+                return CardbooruConcatenateClean().concatenate(a, b, delimiter)[0]
+            return CardbooruConcatenateCleanAdvanced().concatenate(a, b, delimiter,
                         value('preserve_score_tags', True), value('clean_commas', True),
                         value('merge_character_counts', False))[0]
         if kind == 'Text Concatenate':
             return text('delimiter').join(text(k) for k in ('text_a', 'text_b', 'text_c', 'text_d') if k in inputs)
-        if kind in ('CardbooruPositive', 'CardbooruPrompts'):
-            polarity = 'negative' if slot == 1 and kind == 'CardbooruPrompts' else 'positive'
-            if slot not in ((0, 1) if kind == 'CardbooruPrompts' else (0,)):
+        if kind in ('CardbooruPositive', 'CardbooruPositiveNegative'):
+            polarity = 'negative' if slot == 1 and kind == 'CardbooruPositiveNegative' else 'positive'
+            if slot not in ((0, 1) if kind == 'CardbooruPositiveNegative' else (0,)):
                 raise PromptReadError(f'Invalid Cardbooru output: {slot}')
             if inputs.get('card') == '':
                 return ''
@@ -110,7 +111,7 @@ class GraphReader:
                 raise PromptReadError('A linked image metadata reader did not save its original output; use its edited text explicitly')
             result = text(polarity + '_prompt')
             if value('replace_underscores', True):
-                result = CardbooruConcatenateSpaces().concatenate(
+                result = CardbooruConcatenateCleanAdvanced().concatenate(
                     result, preserve_score_tags=value('preserve_score_tags', True), clean_commas=False,
                     merge_character_counts=False)[0]
             if value('clean_commas', True):

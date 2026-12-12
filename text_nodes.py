@@ -1,5 +1,6 @@
 """Standalone prompt string utilities; no image or library access."""
 import re
+from .node_ids import canonical_node_id
 
 
 def split_prompt_fields(text):
@@ -129,8 +130,8 @@ def execution_blocks(strings, delimiter, result, prompt=None, unique_id=None, **
         node = graph[key]
         inputs = node.get('inputs', {})
         title = node.get('_meta', {}).get('title', node.get('class_type', 'String'))
-        kind = node.get('class_type')
-        concatenate = {'CardbooruConcatenate3': 'abc', 'CardbooruConcatenate4': 'abcd'}
+        kind = canonical_node_id(node.get('class_type'))
+        concatenate = {'CardbooruConcatenateX3': 'abc', 'CardbooruConcatenateX4': 'abcd'}
         if kind in concatenate and slot == 0 and isinstance(inputs.get('delimiter', ''), str):
             chunks = []
             for letter in concatenate[kind]:
@@ -141,7 +142,7 @@ def execution_blocks(strings, delimiter, result, prompt=None, unique_id=None, **
                     chunks.append({'text': inputs.get('delimiter', ''), 'source_text': '', 'label': ''})
                 chunks.extend(child)
             return chunks
-        if kind in ('CardbooruPositive', 'CardbooruPrompts'):
+        if kind in ('CardbooruPositive', 'CardbooruPositiveNegative'):
             field = 'positive_prompt' if slot == 0 else 'negative_prompt'
             enabled = 'use_edited_prompt' if slot == 0 else 'use_edited_negative'
             candidate = inputs.get(field) if inputs.get(enabled) and not inputs.get('use_copyright') else None
@@ -168,7 +169,7 @@ def execution_blocks(strings, delimiter, result, prompt=None, unique_id=None, **
     return segments if ''.join(part['text'] for part in segments) == result else []
 
 
-class CardbooruConcatenateSpaces:
+class CardbooruConcatenateCleanAdvanced:
     CATEGORY = 'Cardbooru/Concatenate'
     FUNCTION = 'execute'
     RETURN_TYPES = ('STRING',)
@@ -212,7 +213,7 @@ class CardbooruConcatenateSpaces:
         return {'ui': {'text': [result[0]], 'blocks': [blocks]}, 'result': result}
 
 
-class CardbooruConcatenateAnima(CardbooruConcatenateSpaces):
+class CardbooruConcatenateClean(CardbooruConcatenateCleanAdvanced):
     DESCRIPTION = 'Join and clean up two prompts.'
 
     def execute(self, string_a='', string_b='', delimiter='', prompt=None, unique_id=None):
@@ -232,7 +233,7 @@ class CardbooruConcatenateAnima(CardbooruConcatenateSpaces):
                                    preserve_score_tags=True, clean_commas=True)
 
 
-class CardbooruConcatenateAnima3Advanced(CardbooruConcatenateSpaces):
+class CardbooruConcatenateAnima3Advanced(CardbooruConcatenateCleanAdvanced):
     DEPRECATED = True
     DESCRIPTION = 'Join three prompt strings in A, B, C order with configurable Anima cleanup.'
 
@@ -272,7 +273,7 @@ class CardbooruConcatenateAnima3(CardbooruConcatenateAnima3Advanced):
         return super().concatenate(string_a, string_b, string_c, delimiter, True, True)
 
 
-class CardbooruConcatenate3:
+class CardbooruConcatenateX3:
     CATEGORY = 'Cardbooru/Concatenate'
     FUNCTION = 'concatenate'
     RETURN_TYPES = ('STRING',)
@@ -290,7 +291,7 @@ class CardbooruConcatenate3:
         return (delimiter.join((string_a, string_b, string_c)),)
 
 
-class CardbooruConcatenate4(CardbooruConcatenate3):
+class CardbooruConcatenateX4(CardbooruConcatenateX3):
     DESCRIPTION = 'Join four strings in order without cleanup.'
 
     @classmethod
@@ -303,3 +304,10 @@ class CardbooruConcatenate4(CardbooruConcatenate3):
 
     def concatenate(self, string_a='', string_b='', string_c='', string_d='', delimiter=''):
         return (delimiter.join((string_a, string_b, string_c, string_d)),)
+
+
+# Legacy Python import names; new registrations use the canonical class names.
+CardbooruConcatenate3 = CardbooruConcatenateX3
+CardbooruConcatenate4 = CardbooruConcatenateX4
+CardbooruConcatenateAnima = CardbooruConcatenateClean
+CardbooruConcatenateSpaces = CardbooruConcatenateCleanAdvanced

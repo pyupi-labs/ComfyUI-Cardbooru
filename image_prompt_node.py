@@ -5,7 +5,7 @@ from pathlib import Path
 import folder_paths
 
 from .prompt_reader import read_prompts
-from .text_nodes import CardbooruConcatenateSpaces, clean_prompt_commas
+from .text_nodes import CardbooruConcatenateCleanAdvanced, clean_prompt_commas
 
 def image_path(image):
     if not image:
@@ -37,7 +37,7 @@ def prepare_prompts(image, sampler_id='', replace_underscores=True, preserve_sco
         if not isinstance(text, str):
             raise ValueError('Prompt overrides must be strings')
         if replace_underscores:
-            text = CardbooruConcatenateSpaces().concatenate(
+            text = CardbooruConcatenateCleanAdvanced().concatenate(
                 text, preserve_score_tags=preserve_score_tags, clean_commas=False,
                 merge_character_counts=False)[0]
         result[key] = clean_prompt_commas(text) if clean_commas else text
