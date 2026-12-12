@@ -3,10 +3,14 @@ import { api } from "../../scripts/api.js";
 import { styleButton } from "./button_style.js";
 import { forwardWidgetWheel } from "./dialog.js";
 
+const registeredImagePromptTypes = new WeakSet();
+
 app.registerExtension({
     name: "cardbooru.imagePrompts",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== "CardbooruLoadImagePrompts") return;
+        if (registeredImagePromptTypes.has(nodeType)) return;
+        registeredImagePromptTypes.add(nodeType);
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);

@@ -102,10 +102,14 @@ function openPresets(applyDimensions, currentDimensions) {
     return dialog;
 }
 
+const registeredImageSizeTypes = new WeakSet();
+
 app.registerExtension({
     name: "Cardbooru.ImageSize",
     beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== "CardbooruImageSize") return;
+        if (registeredImageSizeTypes.has(nodeType)) return;
+        registeredImageSizeTypes.add(nodeType);
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);

@@ -2,6 +2,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { styleButton } from "./button_style.js";
 import { closeOnBackdropClick, forwardWidgetWheel, showCenteredDialog } from "./dialog.js";
+import { canonicalNodeId } from "./node_ids.js";
 
 const normalize = (text) => text.normalize("NFKC").replaceAll("_", " ").trim().replace(/\s+/g, " ").toLowerCase();
 const displayPath = (path) => path.replaceAll("/", "\\");
@@ -59,11 +60,16 @@ const element = (tag, text, parent) => {
     return el;
 };
 
+const registeredCardTypes = new WeakSet();
+
 app.registerExtension({
     name: "cardbooru.positive",
     async beforeRegisterNodeDef(nodeType, nodeData) {
-        if (!["CardbooruPositive", "CardbooruPrompts"].includes(nodeData.name)) return;
-        const combined = nodeData.name === "CardbooruPrompts";
+        nodeData = {...nodeData, name: canonicalNodeId(nodeData.name)};
+        if (!["CardbooruPositive", "CardbooruPositiveNegative"].includes(nodeData.name)) return;
+        if (registeredCardTypes.has(nodeType)) return;
+        registeredCardTypes.add(nodeType);
+        const combined = nodeData.name === "CardbooruPositiveNegative";
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);
