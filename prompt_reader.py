@@ -10,6 +10,8 @@ from .node_ids import canonical_node_id
 from .text_nodes import (CardbooruConcatenateCleanAdvanced, CardbooruConcatenateClean,
                          CardbooruConcatenateAnima3, CardbooruConcatenateAnima3Advanced)
 
+LOADER_PROMPTS_KEY = 'cardbooru_loader_prompts'
+
 
 class PromptReadError(ValueError):
     pass
@@ -19,8 +21,9 @@ class GraphReader:
     MAX_TEXT = 4 * 1024 * 1024
     MAX_CACHED_TEXT = 16 * 1024 * 1024
 
-    def __init__(self, graph):
+    def __init__(self, graph, loader_prompts=None):
         self.graph = graph
+        self.loader_prompts = loader_prompts if isinstance(loader_prompts, dict) else {}
         self.warnings = []
         self.memo = {}
         self.pairs = {}
@@ -107,9 +110,16 @@ class GraphReader:
             polarity = 'positive' if slot == 2 else 'negative' if slot == 3 else None
             if not polarity:
                 raise PromptReadError('Selected loader output is not text')
+            saved = self.loader_prompts.get(node_id)
+            if isinstance(saved, dict) and isinstance(saved.get(polarity), str):
+                return saved[polarity]
+            key = polarity + '_prompt'
             if not value('use_edited_' + polarity):
-                raise PromptReadError('A linked image metadata reader did not save its original output; use its edited text explicitly')
-            result = text(polarity + '_prompt')
+                if key not in inputs or not any(isinstance(inputs.get(k), str) and inputs[k].strip()
+                                                for k in ('positive_prompt', 'negative_prompt')):
+                    raise PromptReadError(f'Image loader {node_id} has no saved {polarity} text. The original source image may still contain the prompt.')
+                self.warnings.append(f'Image loader {node_id}: using saved {polarity} widget text; its executed output was not recorded.')
+            result = text(key)
             if value('replace_underscores', True):
                 result = CardbooruConcatenateCleanAdvanced().concatenate(
                     result, preserve_score_tags=value('preserve_score_tags', True), clean_commas=False,
@@ -184,10 +194,10 @@ class GraphReader:
         return result
 
 
-def extract_graph(graph, sampler_id=''):
+def extract_graph(graph, sampler_id='', loader_prompts=None):
     if not isinstance(graph, dict) or len(graph) > 10000:
         raise PromptReadError('Invalid or excessively large prompt graph')
-    reader = GraphReader(graph)
+    reader = GraphReader(graph, loader_prompts)
     candidates = [str(key) for key, node in graph.items() if isinstance(node, dict)
                   and isinstance(node.get('inputs'), dict)
                   and any(k in node['inputs'] for k in ('positive', 'conditioning_positive', 'pos', 'guider'))]
@@ -251,7 +261,7 @@ def read_png_text(path):
                 if len(data) != size or len(crc) != 4 or zlib.crc32(kind + data) & 0xffffffff != struct.unpack('>I', crc)[0]:
                     raise PromptReadError('Truncated or invalid PNG text chunk')
                 key, sep, payload = data.partition(b'\0')
-                if not sep or key not in (b'prompt', b'parameters'):
+                if not sep or key not in (b'prompt', b'parameters', LOADER_PROMPTS_KEY.encode('ascii')):
                     continue
                 if kind == b'zTXt':
                     if payload[:1] != b'\0':
@@ -291,7 +301,13 @@ def read_prompts(path, sampler_id=''):
     if meta.get('prompt'):
         # Do not fall back to a partial title or another format on traversal failure.
         graph = json.loads(meta['prompt'])
-        return extract_graph(graph, sampler_id)
+        loader_prompts = None
+        if isinstance(meta.get(LOADER_PROMPTS_KEY), str):
+            try:
+                loader_prompts = json.loads(meta[LOADER_PROMPTS_KEY])
+            except (ValueError, RecursionError):
+                pass  # The prompt graph can still be readable independently.
+        return extract_graph(graph, sampler_id, loader_prompts)
     if sampler_id:
         raise PromptReadError('sampler_id requires a saved prompt graph')
     if isinstance(meta.get('parameters'), str):

@@ -119,6 +119,19 @@ def execution_blocks(strings, delimiter, result, prompt=None, unique_id=None, **
     """Split nested sources only when their reconstructed text matches execution."""
     graph = prompt if isinstance(prompt, dict) else {}
 
+    def source_polarity(value):
+        if not isinstance(value, list) or len(value) != 2:
+            return {}
+        key, slot = value
+        kind = canonical_node_id(graph.get(str(key), {}).get('class_type'))
+        if (kind == 'CardbooruPositiveNegative' and slot == 1
+                or kind == 'CardbooruLoadImagePrompts' and slot == 3):
+            return {'source_polarity': 'negative'}
+        if (kind in ('CardbooruPositive', 'CardbooruPositiveNegative') and slot == 0
+                or kind == 'CardbooruLoadImagePrompts' and slot == 2):
+            return {'source_polarity': 'positive'}
+        return {}
+
     def resolve(value, seen):
         if isinstance(value, str):
             return [{'text': value, 'source_text': value, 'label': ''}]
@@ -151,7 +164,7 @@ def execution_blocks(strings, delimiter, result, prompt=None, unique_id=None, **
             candidate = candidates[0] if slot == 0 and len(candidates) == 1 else None
         if not isinstance(candidate, str):
             return None
-        return [{'text': candidate, 'source_text': candidate, 'label': title}]
+        return [{'text': candidate, 'source_text': candidate, 'label': title, **source_polarity(value)}]
 
     inputs = graph.get(str(unique_id), {}).get('inputs', {})
     chunks = []
@@ -159,9 +172,10 @@ def execution_blocks(strings, delimiter, result, prompt=None, unique_id=None, **
         if index:
             chunks.append({'text': delimiter, 'source_text': '', 'label': ''})
         field = f'string_{chr(97 + index)}'
-        parts = resolve(inputs.get(field), set())
+        value = inputs.get(field)
+        parts = resolve(value, set())
         if parts is None or ''.join(part['text'] for part in parts) != text:
-            parts = [{'text': text, 'source_text': text, 'label': field}]
+            parts = [{'text': text, 'source_text': text, 'label': field, **source_polarity(value)}]
         chunks.extend(parts)
     chunks = [{**chunk, 'source_id': index} for index, chunk in enumerate(chunks)]
     segments = preview_segments(chunks, '', **options)
@@ -181,7 +195,7 @@ class CardbooruConcatenateCleanAdvanced:
         return {'required': {
             'string_a': ('STRING', {'default': '', 'multiline': True}),
             'string_b': ('STRING', {'default': '', 'multiline': True}),
-            'delimiter': ('STRING', {'default': '', 'tooltip': 'Inserted between the two strings. Comma cleanup is applied afterward when enabled.'}),
+            'delimiter': ('STRING', {'default': ',', 'tooltip': 'Inserted between the two strings. Comma cleanup is applied afterward when enabled.'}),
             'preserve_score_tags': ('BOOLEAN', {'default': True, 'tooltip': 'Keep score_1 through score_9 unchanged, as recommended for Anima. Turn off to replace every underscore.'}),
         }, 'optional': {
             'clean_commas': ('BOOLEAN', {'default': True, 'tooltip': 'Remove empty top-level comma fields and trim tag boundaries.'}),
@@ -284,7 +298,7 @@ class CardbooruConcatenateX3:
     def INPUT_TYPES(cls):
         return {'required': {
             **{f'string_{key}': ('STRING', {'default': '', 'multiline': True}) for key in 'abc'},
-            'delimiter': ('STRING', {'default': ''}),
+            'delimiter': ('STRING', {'default': ','}),
         }}
 
     def concatenate(self, string_a='', string_b='', string_c='', delimiter=''):
