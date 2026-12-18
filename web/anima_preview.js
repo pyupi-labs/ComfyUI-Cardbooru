@@ -14,6 +14,8 @@ function previewPalette(blocks) {
     let positive = false, negative = false;
     for (const block of blocks) {
         if (!block.source_text?.trim()) continue;
+        if (block.source_polarity === "positive") { positive = true; continue; }
+        if (block.source_polarity === "negative") { negative = true; continue; }
         const name = (block.label || "").trim();
         // Combined Cardbooru node titles do not identify the prompt's purpose.
         if (/\bpositive\b/i.test(name) && /\bnegative\b/i.test(name)) continue;
@@ -23,22 +25,24 @@ function previewPalette(blocks) {
     return positive === negative ? "simple" : negative ? "negative" : "positive";
 }
 
-function blockColor(text, index, label = "", palette = "simple") {
+function blockColor(text, index, label = "", palette = "simple", polarity) {
     const name = label.trim();
     const positive = /\bpositive\b/i.test(name);
     const negative = /\bnegative\b/i.test(name);
-    if (palette === "negative" && index === 0) return "#70474B";
-    const counts = [...text.matchAll(/(?:^|,)\s*(\d+)(girl|boy|other)s?\s*(?=,|$)/gi)];
+    if (polarity === "negative") return "#553333";
+    const namedNegative = /^negative\b/i.test(name) && !positive;
+    const counts = namedNegative && !polarity ? [] : [...text.matchAll(/(?:^|,)\s*(\d+)(girl|boy|other)s?\s*(?=,|$)/gi)];
     const kinds = new Set(counts.map(match => match[2].toLowerCase()));
     if (kinds.size > 1 || counts.some(match => Number(match[1]) > 1) || counts.length > 1) return "#635238";
     if (kinds.has("girl")) return "#702B59";
     if (kinds.has("boy")) return "#234874";
     if (kinds.has("other")) return "#493660";
+    if (palette === "negative" && index === 0) return "#70474B";
+    if (palette === "negative" && namedNegative) return "#553333";
     if (palette === "positive") {
         if (index === 0) return "#695522";
         if (/^positive\b/i.test(name) && !negative) return "#335533";
     }
-    if (palette === "negative" && /^negative\b/i.test(name) && !positive) return "#553333";
     return ["#515151", "#5D5145", "#525B60"][index % 3];
 }
 
@@ -85,7 +89,7 @@ function renderBlocks(surface, legend, text, blocks) {
                 const label = document.createElement("span");
                 label.textContent = block.label || `String block ${groups.size + 1}`;
                 label.style.cssText = "padding:3px 7px;border:1px solid transparent;border-radius:3px;color:#eee;font:12px/1.3 system-ui";
-                let color = blockColor(block.source_text, groups.size, block.label, palette);
+                let color = blockColor(block.source_text, groups.size, block.label, palette, block.source_polarity);
                 const variants = characterColors[color];
                 if (variants) {
                     const occurrence = characterOccurrences.get(color) ?? 0;
@@ -108,18 +112,34 @@ function renderBlocks(surface, legend, text, blocks) {
 
 const registeredPreviewTypes = new WeakSet();
 
+function compactConcatenate(node) {
+    for (const widget of node.widgets ?? []) {
+        if (!/^string_[a-d]$/.test(widget.name) || widget.element?.tagName !== "TEXTAREA") continue;
+        widget.options = {...widget.options, getMinHeight: () => 28};
+    }
+    // This runs on creation, before ComfyUI restores a saved workflow's node size.
+    const minimum = node.computeSize?.();
+    if (minimum && node.size) node.setSize([node.size[0], minimum[1]]);
+}
+
 app.registerExtension({
     name: "cardbooru.animaPreview",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         nodeData = {...nodeData, name: canonicalNodeId(nodeData.name)};
         const cleanPreview = ["CardbooruConcatenateClean", "CardbooruConcatenateCleanAdvanced"].includes(nodeData.name);
         const imageLoader = nodeData.name === "CardbooruLoadImagePrompts";
-        if (!cleanPreview && !imageLoader && nodeData.name !== "CardbooruConcatenateAnima3Advanced") return;
+        const concatenate = /^CardbooruConcatenate(?:Clean(?:Advanced)?|Anima3(?:Advanced)?|X[34])$/.test(nodeData.name);
+        const hasPreview = cleanPreview || imageLoader || nodeData.name === "CardbooruConcatenateAnima3Advanced";
+        if (!concatenate && !hasPreview) return;
         if (registeredPreviewTypes.has(nodeType)) return;
         registeredPreviewTypes.add(nodeType);
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);
+            if (!hasPreview) {
+                compactConcatenate(this);
+                return result;
+            }
             let latestText = null, latestBlocks = [], dialog = null, output = null, note = null, surface = null, legend = null;
             const update = () => {
                 if (!output) return;
@@ -209,6 +229,7 @@ app.registerExtension({
             };
             const removed = this.onRemoved;
             this.onRemoved = function () { dialog?.close(); removed?.apply(this, arguments); };
+            if (concatenate) compactConcatenate(this);
             return result;
         };
     },

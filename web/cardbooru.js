@@ -1,7 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { styleButton } from "./button_style.js";
-import { closeOnBackdropClick, forwardWidgetWheel, showCenteredDialog } from "./dialog.js";
+import { bindHoldToDelete, styleButton } from "./button_style.js";
+import { bindStatusLog, closeOnBackdropClick, forwardWidgetWheel, showCenteredDialog } from "./dialog.js";
 import { canonicalNodeId } from "./node_ids.js";
 
 const normalize = (text) => text.normalize("NFKC").replaceAll("_", " ").trim().replace(/\s+/g, " ").toLowerCase();
@@ -61,10 +61,29 @@ const element = (tag, text, parent) => {
 };
 
 const registeredCardTypes = new WeakSet();
+const combinedNodeId = "CardbooruPositiveNegative";
+let combinedNodeType;
 
 app.registerExtension({
     name: "cardbooru.positive",
+    beforeRegisterVueAppNodeDefs(nodeDefs) {
+        const original = combinedNodeType?.nodeData;
+        if (typeof original?.postProcessSearchScores !== "function") return;
+        const index = nodeDefs.findIndex(def => def.name === combinedNodeId);
+        if (index === -1) return;
+
+        // ComfyUI ranks name prefixes by usage before comparing their length.
+        // Prefer this node among prefix matches while leaving exact matches ahead of it.
+        const definition = new original.constructor(nodeDefs[index]);
+        const rank = definition.postProcessSearchScores.bind(definition);
+        definition.postProcessSearchScores = scores => {
+            const ranked = rank(scores);
+            return scores[0] === 1 ? [ranked[0], -Infinity, ...ranked.slice(1)] : ranked;
+        };
+        nodeDefs[index] = definition;
+    },
     async beforeRegisterNodeDef(nodeType, nodeData) {
+        if (nodeData.name === combinedNodeId) combinedNodeType = nodeType;
         nodeData = {...nodeData, name: canonicalNodeId(nodeData.name)};
         if (!["CardbooruPositive", "CardbooruPositiveNegative"].includes(nodeData.name)) return;
         if (registeredCardTypes.has(nodeType)) return;
@@ -107,30 +126,54 @@ app.registerExtension({
             forwardWidgetWheel(box, app);
             box.style.cssText = "color:var(--input-text,#eee);padding:10px;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;max-width:none;height:100%;font:13px system-ui";
             const controls = element("div", "", box);
-            controls.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0";
-            const open = element("button", "Library", controls);
-            const refresh = element("button", "Refresh", controls);
+            controls.style.cssText = "display:flex;flex-direction:column;gap:6px;flex-shrink:0";
+            const topRow = element("div", "", controls);
+            const bottomRow = element("div", "", controls);
+            for (const row of [topRow, bottomRow]) row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+            const open = element("button", "Library", topRow);
+            const refresh = element("button", "Refresh", topRow);
             refresh.title = "Reread card metadata from disk and replace local prompt edits";
-            const reset = element("button", "↺ Positive", controls);
+            const reset = element("button", "↺ Positive", topRow);
             reset.title = "Restore the embedded card prompt";
-            const resetNegative = combined ? element("button", "↺ Negative", controls) : null;
+            const resetNegative = combined ? element("button", "↺ Negative", topRow) : null;
             if (combined) { reset.textContent = "↺ Positive"; resetNegative.title = "Restore the embedded negative, or empty text if absent"; }
-            const previous = element("button", "◀", controls);
+            const arrows = element("div", "", topRow);
+            arrows.style.cssText = "display:inline-flex;gap:6px;flex-shrink:0";
+            const previous = element("button", "◀", arrows);
             previous.title = "Previous variant";
-            const next = element("button", "▶", controls);
+            const next = element("button", "▶", arrows);
             next.title = "Next variant";
-            const base = element("button", "Base", controls);
+            for (const arrow of [previous, next]) arrow.style.cssText += ";width:30px;padding:0";
+            const base = element("button", "Base", bottomRow);
             base.title = "Go to the Base variant of this character and series";
-            const remove = element("button", "Delete", controls);
-            remove.title = "Clear this node's selection and prompts; keep the PNG in the library";
+            const remove = element("button", "Delete", bottomRow);
+            remove.title = "Hold to clear this node's selection and prompts";
+            remove.setAttribute("aria-label", "Hold Delete to clear the selection and prompts");
+            const log = element("button", "Log", bottomRow);
             const label = element("div", "Select a card", box);
             label.style.cssText = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0";
-            const image = element("img", "", box);
+            const previewArea = element("div", "", box);
+            previewArea.style.cssText = "flex:1 1 0;min-width:0;min-height:0;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);justify-items:center";
+            const image = element("img", "", previewArea);
             image.alt = "Card preview";
-            image.style.cssText = "width:100%;min-width:0;min-height:0;flex:1 1 0;object-fit:contain;object-position:center;image-rendering:auto;display:none";
-            const libraryHint = () => root.value?.trim() ? "Drop a PNG from the configured library here." : "Set library_root to browse cards.";
-            const status = element("div", libraryHint(), box);
-            status.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:16px;height:32px;overflow:auto;flex-shrink:0";
+            image.style.cssText = "width:100%;height:100%;object-fit:contain;object-position:center;display:none";
+            const guide = element("a", "Click me · How to use", previewArea);
+            guide.href = "https://cardbooru.com/how-to-use";
+            guide.target = "_blank";
+            guide.rel = "noopener noreferrer";
+            const emptyPreviewStyle = "box-sizing:border-box;display:grid;place-items:center;height:100%;max-width:100%;aspect-ratio:5 / 7;border:2px dashed var(--border-color,#666);border-radius:8px;padding:8px;text-align:center;color:inherit";
+            guide.style.cssText = emptyPreviewStyle;
+            const viewLibrary = element("button", "View library", previewArea);
+            viewLibrary.style.cssText = `${emptyPreviewStyle};background:transparent;font:inherit;cursor:pointer`;
+            const libraryLog = bindStatusLog(log, "Cardbooru Library Log", styleButton, () => picker?.close());
+            const logLabels = {
+                idle: "Ready", loading: "Loading", success: "Library loaded",
+                warning: "Library warning", error: "Library error",
+            };
+            const missingRoot = "Set library_root to browse cards.";
+            const setLog = (state, message) => libraryLog.set(state, message, logLabels[state]);
+            setLog(root.value?.trim() ? "idle" : "error", root.value?.trim() ?
+                "Open Library, click Refresh, or drop a PNG from the configured library." : missingRoot);
             const preview = node.addDOMWidget("cardbooru_preview", "cardbooru", box, {
                 serialize: false,
                 afterResize: () => { preview.width = node.size[0]; },
@@ -139,19 +182,35 @@ app.registerExtension({
                 const width = node.size[0];
                 // The canvas overlay uses the widget width before subtracting its margins.
                 preview.width = width;
-                const imageSpace = currentCard ? Math.round(Math.min(440, Math.max(180, width * 0.62))) : 0;
+                // Use the space freed by the missing negative socket and toggle for the card.
+                const extraImageSpace = combined ? 0 : 44;
+                const imageSpace = Math.round(Math.min(440, Math.max(180, width * 0.62))) + extraImageSpace;
                 const buttonSpace = controls.offsetHeight || 62;
-                const minHeight = buttonSpace + 84 + imageSpace;
-                return {minWidth: 0, minHeight, maxHeight: currentCard ? Infinity : minHeight};
+                return {minWidth: 0, minHeight: buttonSpace + 52 + imageSpace, maxHeight: Infinity};
             };
             // Keep standard serialized multiline editors below the shared preview.
+            let compactHeight = Infinity;
+            const promptHeight = 88;
             for (const editor of editors) {
-                // Let ComfyUI distribute extra height across the preview and editors.
-                editor.prompt.computeLayoutSize = () => ({minWidth: 0, minHeight: 78, maxHeight: Infinity});
+                const textarea = editor.prompt.inputEl ?? editor.prompt.element;
+                if (textarea?.style) {
+                    textarea.style.lineHeight = "1.2";
+                    textarea.style.overflowY = "auto";
+                }
+                editor.prompt.computeLayoutSize = () => {
+                    // Cap each editor's share of extra height so the preview grows faster.
+                    const extraHeight = Math.max(0, node.size[1] - compactHeight);
+                    const growth = Math.floor(extraHeight / (combined ? 6 : 4));
+                    return {minWidth: 0, minHeight: promptHeight, maxHeight: promptHeight + growth};
+                };
                 node.widgets.splice(node.widgets.indexOf(editor.prompt), 1);
                 node.widgets.push(editor.prompt);
             }
-            node.size = [420, combined ? 460 : 340];
+            node.size = [450, combined ? 460 : 340];
+            function fitPreview() {
+                const minimum = node.computeSize?.();
+                if (minimum && minimum[1] > node.size[1]) node.setSize([node.size[0], minimum[1]]);
+            }
             function setPrompt(editor, value) {
                 editor.updating = true;
                 try {
@@ -244,16 +303,24 @@ app.registerExtension({
                 return data;
             }
             function clear() {
+                cancelDeleteHold();
                 cards = [];
                 currentCard = null;
                 image.removeAttribute("src"); image.style.display = "none";
+                const hasLibrary = Boolean(root.value?.trim());
+                guide.style.display = hasLibrary ? "none" : "grid";
+                viewLibrary.style.display = hasLibrary ? "grid" : "none";
                 label.textContent = "Select a card";
+                label.removeAttribute("title");
                 previous.disabled = next.disabled = true;
                 base.disabled = true;
+                remove.disabled = !selected.value;
             }
-            remove.onclick = () => {
+            function deleteSelection() {
+                if (remove.disabled) return;
                 revision++;
                 picker?.close();
+                libraryLog.close();
                 selected.value = "";
                 delete node.properties.cardbooruPromptSource;
                 delete node.properties.cardbooruPromptDrafts;
@@ -263,10 +330,12 @@ app.registerExtension({
                     setEmbeddedPrompt(editor, "");
                 }
                 clear();
-                status.textContent = "Selection cleared. Choose another card from Library or drop a PNG.";
+                if (libraryLog.state === "loading") setLog("idle", "Selection cleared. Open Library or drop a PNG to choose another card.");
                 node.graph?.setDirtyCanvas(true, true);
-            };
+            }
+            const cancelDeleteHold = bindHoldToDelete(remove, deleteSelection);
             function choose(c, reloadPrompts = false, versions = null, path = c.path) {
+                cancelDeleteHold();
                 const source = node.properties.cardbooruPromptSource;
                 const sameSource = source?.root === (root.value || "") && source?.card === c.path;
                 for (const editor of editors) {
@@ -284,8 +353,9 @@ app.registerExtension({
                 label.textContent = `${c.character} / ${c.variant || "No variant"} / ${c.series}`;
                 label.title = label.textContent;
                 image.src = cardImage(path, {full: "1"}); image.style.display = "block";
-                const minimum = node.computeSize?.();
-                if (minimum && minimum[1] > node.size[1]) node.setSize([node.size[0], minimum[1]]);
+                remove.disabled = false;
+                guide.style.display = "none";
+                viewLibrary.style.display = "none";
                 const count = cards.filter((other) => group(other) === group(c)).length;
                 previous.disabled = next.disabled = count < 2;
                 base.disabled = !cards.some((other) => group(other) === group(c) && other.is_base && other.path !== c.path);
@@ -295,32 +365,41 @@ app.registerExtension({
                 const ticket = ++revision;
                 const versions = Object.fromEntries(editors.map(e => [e.key, e.editVersion]));
                 clear();
+                fitPreview();
                 if (!root.value?.trim()) {
-                    status.textContent = libraryHint();
+                    setLog("error", missingRoot);
                     return false;
                 }
-                status.textContent = "Loading library…";
+                setLog("loading", "Loading library…");
                 try {
                     const data = await request(`/cardbooru/library?${query(reloadPrompts ? {refresh: "1"} : {})}`, {cache: "no-store"});
                     if (disposed || ticket !== revision) return false;
                     cards = data.cards;
-                    const current = cards.find((c) => c.path === selected.value || c.copies.includes(selected.value)) ||
-                        (!node.properties.cardbooruSelectionCleared && cards.find((c) => c.path === data.initial_card));
+                    let current = cards.find((c) => c.path === selected.value || c.copies.includes(selected.value));
+                    if (!current && !node.properties.cardbooruSelectionCleared) {
+                        current = cards.find((c) => c.path === data.initial_card);
+                        // The catalog already sorts by series, character and variant priority.
+                        if (!current && !selected.value) current = cards[0];
+                    }
                     if (current) {
                         const path = current.copies.includes(selected.value) ? selected.value : current.path;
                         choose(current, reloadPrompts, versions, path);
                     }
-                    status.textContent = `${cards.length} cards · ${data.root}` +
-                        (data.issues.length ? `\n${data.issues.join("\n")}` : "") +
-                        (!current && selected.value ? "\nThe saved selection is no longer available." : "");
+                    const issues = [...data.issues];
+                    if (!current && selected.value) issues.push("The saved selection is no longer available.");
+                    if (!cards.length) issues.push("No usable cards were found.");
+                    const summary = `${cards.length} ${cards.length === 1 ? "card" : "cards"} · ${data.root}`;
+                    const state = !cards.length ? "error" : issues.length ? "warning" : "success";
+                    setLog(state, [summary, ...issues].join("\n"));
                     return true;
                 } catch (error) {
-                    if (!disposed && ticket === revision) status.textContent = error.message;
+                    if (!disposed && ticket === revision) setLog("error", error.message);
                     return false;
                 }
             }
             function showPicker(byPath = false) {
                 picker?.close();
+                libraryLog.close();
                 const dialog = picker = element("dialog");
                 const palette = node.getColorOption?.();
                 dialog.style.cssText = "width:min(900px,90vw);height:80vh;background:#202020;color:#eee;border:1px solid #666;border-radius:3px;padding:18px";
@@ -331,16 +410,43 @@ app.registerExtension({
                 dialog.setAttribute("aria-label", byPath ? "Choose a card by path" : "Cardbooru Library");
                 closeOnBackdropClick(dialog);
                 const toolbar = element("div", "", dialog);
-                toolbar.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:10px";
+                toolbar.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px";
                 const close = element("button", "Close", toolbar);
-                styleButton(close);
                 close.onclick = () => dialog.close();
-                const search = element("input", "", toolbar);
-                search.placeholder = byPath ? "Filter by folder or filename" : "Search character, variant, or series";
-                search.setAttribute("aria-label", search.placeholder);
+                const activeFields = new Set();
+                const filters = byPath ? [] : ["Character", "Variant", "Series"].map(label => ({
+                    key: label.toLowerCase(), button: element("button", label, toolbar),
+                }));
+                const searchBox = element("div", "", toolbar);
+                searchBox.style.cssText = `display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 ${byPath ? "0" : "180px"}`;
+                const search = element("input", "", searchBox);
                 search.style.cssText = "box-sizing:border-box;flex:1;min-width:0;height:28px;padding:4px 9px;background:var(--comfy-input-bg,#262626);color:var(--input-text,#eee);border:1px solid var(--border-color,#666);border-radius:4px;font:inherit;font-size:13px";
                 search.style.borderColor = dialog.style.borderColor;
                 search.style.outlineColor = "#999";
+                const clearSearch = element("button", "\u{1F5D1}\uFE0E", searchBox);
+                clearSearch.style.cssText += ";flex:0 0 28px;width:28px;height:28px;display:grid;place-items:center;padding:0;font:16px/1 system-ui";
+                clearSearch.title = "Clear search";
+                clearSearch.setAttribute("aria-label", clearSearch.title);
+                clearSearch.onclick = () => {
+                    search.value = "";
+                    search.focus();
+                    render();
+                };
+                function updateSearchControls() {
+                    const selectedFields = filters.filter(({key}) => activeFields.has(key)).map(({key}) => key);
+                    search.placeholder = byPath ? "Filter by folder or filename" :
+                        selectedFields.length ? `Search by ${selectedFields.join(" / ")}` : "Search character, variant, or series";
+                    search.setAttribute("aria-label", search.placeholder);
+                    for (const {key, button} of filters) button.setAttribute("aria-pressed", String(activeFields.has(key)));
+                }
+                for (const {key, button} of filters) {
+                    button.onclick = () => {
+                        if (!activeFields.delete(key)) activeFields.add(key);
+                        updateSearchControls();
+                        render();
+                    };
+                }
+                updateSearchControls();
                 const grid = element("div", "", dialog);
                 grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px";
                 if (byPath) grid.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr);gap:4px;max-height:calc(60vh - 64px);overflow:auto";
@@ -355,6 +461,9 @@ app.registerExtension({
                 }
                 function render() {
                     grid.replaceChildren();
+                    clearSearch.disabled = !search.value;
+                    clearSearch.style.backgroundColor = clearSearch.disabled ? "" : "#422b2d";
+                    clearSearch.style.borderColor = clearSearch.disabled ? "" : "#956267";
                     const term = normalize(search.value);
                     if (byPath) {
                         matches = paths.filter(({path}) => normalize(path).includes(term.replaceAll("\\", "/")));
@@ -366,16 +475,26 @@ app.registerExtension({
                         if (!matches.length) element("p", "No matching cards found.", grid);
                         return;
                     }
-                    const found = cards.filter((c) => normalize(`${c.character} ${c.variant} ${c.series}`).includes(term));
+                    const fields = [...activeFields];
+                    const found = cards.filter((c) => fields.length ?
+                        fields.some(field => normalize(c[field]).includes(term)) :
+                        normalize(`${c.character} ${c.variant} ${c.series}`).includes(term));
                     for (const c of found) {
-                        const button = element("button", "", grid);
-                        button.style.cssText = "padding:8px";
+                        const button = element("button");
+                        button.style.cssText = "padding:8px 8px 3px;min-width:0;display:flex;flex-direction:column;text-align:center";
                         styleButton(button, true);
+                        grid.append(button);
                         const img = element("img", "", button);
                         img.loading = "lazy"; img.src = cardImage(c.path); img.alt = c.character;
-                        img.style.cssText = "width:100%;height:170px;object-fit:contain";
-                        element("div", `${c.character} · ${c.variant || "No variant"}`, button);
-                        element("small", c.series, button);
+                        img.style.cssText = "width:100%;height:170px;flex-shrink:0;object-fit:contain";
+                        const name = element("span", c.character, button);
+                        name.style.cssText = "padding:5px 0 4px;font-size:13px;font-weight:600;line-height:1.25;white-space:normal;overflow-wrap:anywhere";
+                        const divider = "border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);padding:4px 0;line-height:1.25";
+                        const variant = element("span", c.variant || "No variant", button);
+                        variant.style.cssText = `${divider};font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis`;
+                        variant.title = variant.textContent;
+                        const series = element("span", c.series, button);
+                        series.style.cssText = `${divider};padding:6px 0 3px;flex:1 0 auto;display:grid;align-content:center;font-size:11px;white-space:normal;overflow-wrap:anywhere`;
                         button.onclick = () => { choose(c); dialog.close(); };
                     }
                     if (!found.length) element("p", "No matching cards found.", grid);
@@ -387,9 +506,12 @@ app.registerExtension({
                     selectPath(matches[0]);
                 };
                 dialog.onclose = () => { dialog.remove(); if (picker === dialog) picker = null; };
-        document.body.append(dialog); render(); showCenteredDialog(dialog); search.focus();
+                document.body.append(dialog); render(); showCenteredDialog(dialog); search.focus();
             }
-            open.onclick = async () => { if (await load()) showPicker(); };
+            async function openLibrary() {
+                if (await load()) showPicker();
+            }
+            open.onclick = viewLibrary.onclick = openLibrary;
             const cardClick = selected.onClick;
             selected.onClick = async function (event) {
                 if (event?.e?.shiftKey && cardClick) return cardClick.apply(this, arguments);
@@ -413,6 +535,7 @@ app.registerExtension({
                 rootCallback?.apply(this, arguments);
                 node.properties.cardbooruSelectionCleared = false;
                 picker?.close();
+                libraryLog.close();
                 load();
             };
             const cardCallback = selected.callback;
@@ -430,7 +553,11 @@ app.registerExtension({
                         method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file
                     });
                     if (!disposed && ticket === revision) choose(data.card);
-                } catch (error) { if (!disposed && ticket === revision) status.textContent = error.message; }
+                } catch (error) {
+                    if (!disposed && ticket === revision) {
+                        setLog(cards.length ? "warning" : "error", `${libraryLog.message}\n${error.message}`);
+                    }
+                }
             });
             const serialize = node.onSerialize;
             node.onSerialize = function (info) {
@@ -456,8 +583,10 @@ app.registerExtension({
                 load();
             };
             const removed = node.onRemoved;
-            node.onRemoved = function () { disposed = true; revision++; picker?.close(); removed?.apply(this, arguments); };
+            node.onRemoved = function () { disposed = true; revision++; cancelDeleteHold(); picker?.close(); libraryLog.close(); removed?.apply(this, arguments); };
             clear();
+            fitPreview();
+            compactHeight = node.size[1];
             return result;
         };
     },

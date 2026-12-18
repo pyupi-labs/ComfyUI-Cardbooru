@@ -1,10 +1,11 @@
 """ComfyUI image loading with server-side prompt reconstruction."""
 import hashlib
+import json
 from pathlib import Path
 
 import folder_paths
 
-from .prompt_reader import read_prompts
+from .prompt_reader import LOADER_PROMPTS_KEY, read_prompts
 from .text_nodes import CardbooruConcatenateCleanAdvanced, clean_prompt_commas
 
 def image_path(image):
@@ -23,8 +24,18 @@ def prepare_prompts(image, sampler_id='', replace_underscores=True, preserve_sco
                     clean_commas=True, use_edited_positive=False, positive_prompt='',
                     use_edited_negative=False, negative_prompt=''):
     path = image_path(image)
-    result = (dict(positive='', negative='', source='Manual prompt overrides', warnings=[])
-              if use_edited_positive and use_edited_negative else read_prompts(path, sampler_id.strip()))
+    if use_edited_positive and use_edited_negative:
+        result = dict(positive='', negative='', source='Manual prompt overrides', warnings=[])
+    else:
+        try:
+            result = read_prompts(path, sampler_id.strip())
+        except (ValueError, TypeError, AttributeError, KeyError, RecursionError, OSError) as exc:
+            # Prompt recovery is optional: an unsupported saved workflow must not
+            # prevent loading pixels or using either manual prompt independently.
+            result = dict(positive='', negative='', source='Prompt metadata unavailable', warnings=[
+                f'Could not recover saved prompts: {exc}',
+                'Using manual edits where enabled; other prompt outputs are empty.',
+            ])
     for kind in ('input', 'output', 'temp'):
         getter = getattr(folder_paths, f'get_{kind}_directory', None)
         if getter and path.is_relative_to(Path(getter()).resolve()):
@@ -49,7 +60,7 @@ class CardbooruLoadImagePrompts:
     FUNCTION = 'load_image'
     RETURN_TYPES = ('IMAGE', 'MASK', 'STRING', 'STRING')
     RETURN_NAMES = ('image', 'mask', 'positive', 'negative')
-    DESCRIPTION = 'Load an image and recover its saved prompts.'
+    DESCRIPTION = 'Load an image with optional saved or manually edited prompts. Unreadable prompt metadata is reported as a warning.'
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -67,13 +78,19 @@ class CardbooruLoadImagePrompts:
             'use_edited_negative': ('BOOLEAN', {'default': False}),
             'positive_prompt': ('STRING', {'default': '', 'multiline': True}),
             'negative_prompt': ('STRING', {'default': '', 'multiline': True}),
-        }}
+        }, 'hidden': {'extra_pnginfo': 'EXTRA_PNGINFO', 'unique_id': 'UNIQUE_ID'}}
 
-    def load_image(self, image, **options):
+    def load_image(self, image, extra_pnginfo=None, unique_id=None, **options):
         prompts = prepare_prompts(image, **options)
         # Delegate tensor/mask conversion and frame handling to the installed ComfyUI.
         from nodes import LoadImage
         pixels, mask = LoadImage().load_image(image)
+        if isinstance(extra_pnginfo, dict) and unique_id is not None:
+            saved = extra_pnginfo.get(LOADER_PROMPTS_KEY)
+            saved = saved if isinstance(saved, dict) else {}
+            updated = {**saved, str(unique_id): {key: prompts[key] for key in ('positive', 'negative')}}
+            if len(json.dumps(updated)) <= 4 * 1024 * 1024:
+                extra_pnginfo[LOADER_PROMPTS_KEY] = updated
         return {'ui': {'positive': [prompts['positive']], 'negative': [prompts['negative']],
                        'image': [image],
                        'status': [prompts['source'] + '\n' + '\n'.join(prompts['warnings'])]},

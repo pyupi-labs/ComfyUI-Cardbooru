@@ -1,6 +1,7 @@
 """Independent Cardbooru positive and dual-prompt custom nodes."""
 import asyncio
 import io
+import json
 import re
 from collections import OrderedDict
 from pathlib import Path
@@ -19,6 +20,8 @@ from .image_prompt_node import CardbooruLoadImagePrompts, prepare_prompts
 from .control_panel import CardbooruControlPanel, identify_model_file
 from .image_size import CardbooruImageSize
 from .image_selector import CardbooruImageSelector
+from .eye_of_sauron import CardbooruEyeOfSauron, read_png_reference
+from .local_storage import CheckpointStore, MAX_CHECKPOINT_BYTES
 from .node_ids import register_legacy_nodes
 
 WEB_DIRECTORY = './web'
@@ -89,6 +92,7 @@ class CardbooruPositive:
 
 
 class CardbooruPositiveNegative(CardbooruPositive):
+    SEARCH_ALIASES = ['Cardbooru', 'Cardbooru Prompts']
     DESCRIPTION = 'Get the positive and negative prompts from a character card.'
     FUNCTION = 'prompts'
     RETURN_TYPES = ('STRING', 'STRING')
@@ -116,6 +120,7 @@ class CardbooruPositiveNegative(CardbooruPositive):
 
 
 NODE_CLASS_MAPPINGS = {
+    'CardbooruEyeOfSauron': CardbooruEyeOfSauron,
     'CardbooruImageSelector': CardbooruImageSelector,
     'CardbooruControlPanel': CardbooruControlPanel,
     'CardbooruImageSize': CardbooruImageSize,
@@ -131,6 +136,7 @@ NODE_CLASS_MAPPINGS = {
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     'CardbooruImageSelector': 'Cardbooru · Image Selector',
+    'CardbooruEyeOfSauron': 'Cardbooru · Eye of Sauron',
     'CardbooruControlPanel': 'Cardbooru · Control Panel',
     'CardbooruImageSize': 'Cardbooru · Image Size',
     'CardbooruConcatenateX3': 'Concatenate · x3',
@@ -191,6 +197,94 @@ async def library(request):
                                            if requested in c['copies']), '')
         return web.json_response(result, headers={'Cache-Control': 'no-store'})
     except (ValueError, OSError) as exc:
+        return web.json_response({'error': str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.post('/cardbooru/workflow-reference')
+async def workflow_reference(request):
+    limit = 32 * 1024 * 1024
+    try:
+        if request.content_length is not None and request.content_length > limit:
+            raise ValueError('PNG file is too large (maximum 32 MB).')
+        data = bytearray()
+        async for part in request.content.iter_chunked(65536):
+            data.extend(part)
+            if len(data) > limit:
+                raise ValueError('PNG file is too large (maximum 32 MB).')
+        return web.json_response(await asyncio.to_thread(read_png_reference, data))
+    except (OSError, SyntaxError, ValueError, RecursionError, Image.DecompressionBombError) as exc:
+        return web.json_response({'error': str(exc)}, status=400)
+
+
+def checkpoint_store(request):
+    import folder_paths
+    profile = PromptServer.instance.user_manager.get_request_user_id(request)
+    return CheckpointStore(folder_paths.get_user_directory(), profile)
+
+
+@PromptServer.instance.routes.post('/cardbooru/checkpoint')
+async def save_checkpoint(request):
+    try:
+        limit = MAX_CHECKPOINT_BYTES + 1024
+        if request.content_length is not None and request.content_length > limit:
+            raise ValueError('The maximum checkpoint size is 32 MB.')
+        data = bytearray()
+        async for part in request.content.iter_chunked(65536):
+            data.extend(part)
+            if len(data) > limit:
+                raise ValueError('The maximum checkpoint size is 32 MB.')
+        body = json.loads(data)
+        if not isinstance(body, dict):
+            raise ValueError('Invalid checkpoint request.')
+        store = await asyncio.to_thread(checkpoint_store, request)
+        checkpoint_id = await asyncio.to_thread(store.save, body.get('snapshot'), body.get('id'), body.get('name'), body.get('kind'))
+        name = await asyncio.to_thread(store.reference_name, checkpoint_id)
+        return web.json_response({'id': checkpoint_id, 'name': name}, headers={'Cache-Control': 'no-store'})
+    except KeyError:
+        return web.json_response({'error': 'Unknown ComfyUI user.'}, status=403)
+    except (OSError, ValueError, RecursionError) as exc:
+        return web.json_response({'error': str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.get('/cardbooru/checkpoint/{checkpoint_id}')
+async def get_checkpoint(request):
+    try:
+        store = await asyncio.to_thread(checkpoint_store, request)
+        snapshot = await asyncio.to_thread(store.read, request.match_info['checkpoint_id'])
+        return web.json_response(snapshot, headers={'Cache-Control': 'no-store'})
+    except KeyError:
+        return web.json_response({'error': 'Unknown ComfyUI user.'}, status=403)
+    except FileNotFoundError:
+        return web.json_response({'error': 'The saved reference is missing. Choose or create another reference.'}, status=404)
+    except (OSError, ValueError, RecursionError) as exc:
+        return web.json_response({'error': str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.get('/cardbooru/checkpoints')
+async def list_checkpoints(request):
+    try:
+        store = await asyncio.to_thread(checkpoint_store, request)
+        return web.json_response(await asyncio.to_thread(store.list), headers={'Cache-Control': 'no-store'})
+    except KeyError:
+        return web.json_response({'error': 'Unknown ComfyUI user.'}, status=403)
+    except (OSError, ValueError, RecursionError) as exc:
+        return web.json_response({'error': str(exc)}, status=400)
+
+
+@PromptServer.instance.routes.post('/cardbooru/checkpoint/delete')
+async def delete_checkpoint(request):
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError('Invalid cache deletion request.')
+        store = await asyncio.to_thread(checkpoint_store, request)
+        await asyncio.to_thread(store.delete, body.get('id'), body.get('modified'))
+        return web.json_response({'deleted': True}, headers={'Cache-Control': 'no-store'})
+    except KeyError:
+        return web.json_response({'error': 'Unknown ComfyUI user.'}, status=403)
+    except FileNotFoundError:
+        return web.json_response({'error': 'Reference is no longer in the cache.'}, status=404)
+    except (OSError, ValueError, RecursionError) as exc:
         return web.json_response({'error': str(exc)}, status=400)
 
 

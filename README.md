@@ -1,10 +1,12 @@
 # ComfyUI-Cardbooru
 
-Browse PNG character cards, reuse their prompts, configure generation settings, and select image stages for saving in ComfyUI.
+Browse PNG character cards, reuse their prompts, configure generation settings, select image stages for saving, and monitor workflow changes in ComfyUI.
 
 Download cards from the [Cardbooru library](https://cardbooru.com/) or follow the [how-to-use guide](https://cardbooru.com/how-to-use). The Cardbooru Desktop editor is optional.
 
 Designed for ComfyUI portable on Windows. Comfy Desktop compatibility is being tested.
+
+Use this extension on a trusted ComfyUI installation. Card library paths refer to folders on the ComfyUI server, and local comparison snapshots may contain prompts and file paths.
 
 ## Installation
 
@@ -131,6 +133,30 @@ Prompts load automatically with the image. Edits are used automatically; `replac
 
 Supports ComfyUI `prompt` metadata and A1111 `parameters`. Prompt reconstruction follows supported text and conditioning nodes, including current and legacy Cardbooru node IDs. For images with multiple sampling stages, open advanced options and set `sampler_id` to a stage shown in the status. Unsupported nodes or missing metadata can limit recovery; saved Cardbooru text may be reported as a snapshot.
 
+Images can be used with or without saved prompts. If prompt metadata cannot be reconstructed, the status shows a warning and the image still loads. Manual positive and negative edits work independently; without a successful metadata read, any prompt you have not edited returns an empty string.
+
+When the loader executes, it records its resolved prompts in the PNG metadata provided to save nodes. If ComfyUI reuses cached outputs or the save node does not preserve extra metadata, this record may be missing; prompt reconstruction then depends on the saved graph and available widget text.
+
+</details>
+
+<details>
+<summary><strong>Cardbooru · Eye of Sauron (Beta)</strong></summary>
+
+**Experimental (beta):** This node is still under development. Some changes may not be detected.
+
+Compare the current workflow against a reference without connecting the node to anything.
+
+- Select a saved ComfyUI workflow, import a PNG/JSON with **Upload from...**, or choose **Create checkpoint** to capture the current state, including unsaved changes.
+- Checkpoints and imports are fixed comparison references. Creating or overwriting a checkpoint keeps the reference chooser open and selects the checkpoint. **Overwrite checkpoint** updates that baseline; **Refresh** does not overwrite it.
+- **Log** shows detected changes (green: unchanged, yellow: changes/additions, red: removals/replacements or errors). Checks run when execution starts and ends; **Refresh** also reloads a linked saved workflow after you save it.
+- **Settings** lets you exclude nodes by type, title, color or group. KSampler seeds are ignored in randomize, increment and decrement modes, but tracked in fixed mode.
+
+**Manage cache** lists local references, their creation dates and storage sizes. You can reuse or hold **Delete** to permanently remove any reference, even one in use. **Delete selection** only unlinks it; **Delete checkpoint** removes its cached file. Both actions keep the chooser open. Use **Back** in Manage cache to return to the chooser. Save your workflow to retain its selected reference.
+
+Snapshots are stored in ComfyUI's `user/cardbooru/eye-of-sauron/` directory, outside the custom node installation. Deleting a cached reference can break links in saved or exported workflows. There is no automatic cleanup.
+
+The comparison focuses on node IDs, types and widget values, not all links, bypass/mute states or canvas edits. Click **?** for more information.
+
 </details>
 
 ## Concatenate
@@ -140,7 +166,7 @@ Find these nodes under **Cardbooru / Concatenate**.
 <details>
 <summary><strong>Concatenate · Clean</strong></summary>
 
-Join two strings and clean the result automatically. Set `delimiter` to `, ` for comma-separated tag lists, or leave it empty when the inputs already contain their separators.
+Join two strings and clean the result automatically. The default `delimiter` is `,`. Clear it if you want to concatenate inputs that already contain their separators.
 
 Converts underscores to spaces, preserves `score_1` through `score_9`, removes empty comma fields, and merges character-count tags. All cleanup options are enabled; use **Clean Advanced** to change them.
 
@@ -167,14 +193,14 @@ Join two strings with the same underscore conversion and preview as **Clean**, w
 | `clean_commas` | Remove empty top-level comma fields and trim tag boundaries. |
 | `merge_character_counts` | Merge repeated singular counts and handle explicit plurals as described above. |
 
-All switches default to **true**. Set a delimiter appropriate for your input text. Changes appear in **Preview** after the workflow runs again. [Preview colors and source tracking](docs/concatenate-preview.md).
+All switches default to **true**. The default delimiter is `,`; change or clear it as needed. Changes appear in **Preview** after the workflow runs again. [Preview colors and source tracking](docs/concatenate-preview.md).
 
 </details>
 
 <details>
 <summary><strong>Concatenate · x3</strong></summary>
 
-Join three strings in **A → B → C** order with one delimiter between inputs. Text and empty inputs are preserved.
+Join three strings in **A → B → C** order with one delimiter between inputs (`,` by default). Text and empty inputs are preserved.
 
 For cleanup, connect the output to **Clean** or **Clean Advanced** and leave that node's second input and delimiter empty.
 
@@ -183,7 +209,7 @@ For cleanup, connect the output to **Clean** or **Clean Advanced** and leave tha
 <details>
 <summary><strong>Concatenate · x4</strong></summary>
 
-Join four strings in **A → B → C → D** order with one delimiter between inputs. Text and empty inputs are preserved.
+Join four strings in **A → B → C → D** order with one delimiter between inputs (`,` by default). Text and empty inputs are preserved.
 
 For cleanup, connect the output to **Clean** or **Clean Advanced** and leave that node's second input and delimiter empty.
 
