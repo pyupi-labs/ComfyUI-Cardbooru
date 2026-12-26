@@ -14,4 +14,6 @@ Older workflow IDs are migrated when loading, including nested subgraphs and leg
 
 Repeated node-definition registration is ignored per constructor to avoid stacking UI callbacks or adding duplicate buttons.
 
+The Concatenate nodes now display their single output as `STRING` instead of `text`. Existing workflows update the original socket name on load, preserving its STRING type, output index, connections and custom labels.
+
 [Back to the node guide](../README.md)

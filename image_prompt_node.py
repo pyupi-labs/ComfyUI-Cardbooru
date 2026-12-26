@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import folder_paths
+from PIL import Image
 
 from .prompt_reader import LOADER_PROMPTS_KEY, read_prompts
 from .text_nodes import CardbooruConcatenateCleanAdvanced, clean_prompt_commas
@@ -20,9 +21,22 @@ def image_path(image):
     return path
 
 
+def image_preview_size(path):
+    # Header-only estimate; do not decode pixels or apply a tensor transform.
+    # Account for the orientation used by Pillow-based image loaders.
+    try:
+        with Image.open(path) as image:
+            width, height = image.size
+            if image.getexif().get(274) in (5, 6, 7, 8):
+                width, height = height, width
+            return [width, height]
+    except (OSError, ValueError, TypeError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
 def prepare_prompts(image, sampler_id='', replace_underscores=True, preserve_score_tags=True,
                     clean_commas=True, use_edited_positive=False, positive_prompt='',
-                    use_edited_negative=False, negative_prompt=''):
+                    use_edited_negative=False, negative_prompt='', include_image_size=False):
     path = image_path(image)
     if use_edited_positive and use_edited_negative:
         result = dict(positive='', negative='', source='Manual prompt overrides', warnings=[])
@@ -36,6 +50,8 @@ def prepare_prompts(image, sampler_id='', replace_underscores=True, preserve_sco
                 f'Could not recover saved prompts: {exc}',
                 'Using manual edits where enabled; other prompt outputs are empty.',
             ])
+    if include_image_size:
+        result['image_size'] = image_preview_size(path)
     for kind in ('input', 'output', 'temp'):
         getter = getattr(folder_paths, f'get_{kind}_directory', None)
         if getter and path.is_relative_to(Path(getter()).resolve()):

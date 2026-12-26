@@ -45,6 +45,19 @@ app.registerExtension({
                 prompt: widget(`${key}_prompt`), edited: widget(`use_edited_${key}`)}));
             let revision = 0, disposed = false;
             let imageReloadQueued = false;
+            let imageSize = null, sizedImage = null;
+            const sizeListeners = new Set();
+            node.cardbooruGetImageSize = () => sizedImage === widget("image").value ? imageSize : null;
+            node.cardbooruSubscribeImageSize = listener => {
+                sizeListeners.add(listener);
+                return () => sizeListeners.delete(listener);
+            };
+            function publishImageSize(image, size) {
+                sizedImage = image;
+                imageSize = Array.isArray(size) && size.length === 2 &&
+                    size.every(value => Number.isInteger(value) && value > 0) ? [...size] : null;
+                for (const listener of sizeListeners) listener();
+            }
             const box = document.createElement("div");
             forwardWidgetWheel(box, app);
             const margin = 2;
@@ -129,6 +142,7 @@ app.registerExtension({
                 const ticket = ++revision;
                 const image = widget("image").value;
                 clearButton.disabled = !image;
+                if (reset || sizedImage !== image || !image) publishImageSize(image, null);
                 if (!image) {
                     delete node.properties.cardbooruLoadedImage;
                     delete node.properties.cardbooruManualPrompts;
@@ -157,9 +171,10 @@ app.registerExtension({
                 try {
                     const response = await api.fetchApi(`/cardbooru/image-prompts?${query}`, {cache: "no-store"});
                     const data = await response.json();
-                    if (disposed || ticket !== revision) return;
+                    if (disposed || ticket !== revision || image !== widget("image").value) return;
                     if (!response.ok) throw new Error(data.error || `Error ${response.status}`);
                     apply(data, reset, versions);
+                    publishImageSize(image, data.image_size);
                 } catch (error) {
                     if (!disposed && ticket === revision) log.set("error", error.message, "Prompt metadata error");
                 }
@@ -168,6 +183,7 @@ app.registerExtension({
             function imageSelected() {
                 if (imageReloadQueued) return;
                 imageReloadQueued = true;
+                publishImageSize(widget("image").value, null);
                 queueMicrotask(() => {
                     imageReloadQueued = false;
                     if (!disposed) load(true);
@@ -226,6 +242,8 @@ app.registerExtension({
             node.onRemoved = function () {
                 disposed = true;
                 revision++;
+                publishImageSize(null, null);
+                sizeListeners.clear();
                 cancelDeleteHold();
                 log.close();
                 removed?.apply(this, arguments);

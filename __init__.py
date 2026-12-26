@@ -19,12 +19,14 @@ from .text_nodes import split_prompt_fields
 from .image_prompt_node import CardbooruLoadImagePrompts, prepare_prompts
 from .control_panel import CardbooruControlPanel, identify_model_file
 from .image_size import CardbooruImageSize
+from .tile_calculator import CardbooruTileCalculator
 from .image_selector import CardbooruImageSelector
 from .eye_of_sauron import CardbooruEyeOfSauron, read_png_reference
 from .local_storage import CheckpointStore, MAX_CHECKPOINT_BYTES
 from .node_ids import register_legacy_nodes
 
 WEB_DIRECTORY = './web'
+
 
 
 def with_copyright(prompt, series, enabled, original=''):
@@ -124,6 +126,7 @@ NODE_CLASS_MAPPINGS = {
     'CardbooruImageSelector': CardbooruImageSelector,
     'CardbooruControlPanel': CardbooruControlPanel,
     'CardbooruImageSize': CardbooruImageSize,
+    'CardbooruTileCalculator': CardbooruTileCalculator,
     'CardbooruConcatenateX3': CardbooruConcatenateX3,
     'CardbooruConcatenateX4': CardbooruConcatenateX4,
     'CardbooruPositive': CardbooruPositive,
@@ -138,6 +141,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     'CardbooruImageSelector': 'Cardbooru · Image Selector',
     'CardbooruEyeOfSauron': 'Cardbooru · Eye of Sauron',
     'CardbooruControlPanel': 'Cardbooru · Control Panel',
+    'CardbooruTileCalculator': 'Cardbooru · Tile Calculator',
     'CardbooruImageSize': 'Cardbooru · Image Size',
     'CardbooruConcatenateX3': 'Concatenate · x3',
     'CardbooruConcatenateX4': 'Concatenate · x4',
@@ -176,7 +180,7 @@ async def image_prompts(request):
             sampler_id=query.get('sampler_id', ''),
             replace_underscores=query.get('replace_underscores', 'true') == 'true',
             preserve_score_tags=query.get('preserve_score_tags', 'true') == 'true',
-            clean_commas=query.get('clean_commas', 'true') == 'true')
+            clean_commas=query.get('clean_commas', 'true') == 'true', include_image_size=True)
         return web.json_response(result, headers={'Cache-Control': 'no-store'})
     except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
         return web.json_response({'error': str(exc)}, status=400, headers={'Cache-Control': 'no-store'})

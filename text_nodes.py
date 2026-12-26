@@ -184,10 +184,10 @@ def execution_blocks(strings, delimiter, result, prompt=None, unique_id=None, **
 
 
 class CardbooruConcatenateCleanAdvanced:
-    CATEGORY = 'Cardbooru/Concatenate'
+    CATEGORY = 'Cardbooru/Text'
     FUNCTION = 'execute'
     RETURN_TYPES = ('STRING',)
-    RETURN_NAMES = ('text',)
+    RETURN_NAMES = ('STRING',)
     DESCRIPTION = 'Join two prompts with configurable cleanup.'
 
     @classmethod
@@ -288,10 +288,10 @@ class CardbooruConcatenateAnima3(CardbooruConcatenateAnima3Advanced):
 
 
 class CardbooruConcatenateX3:
-    CATEGORY = 'Cardbooru/Concatenate'
+    CATEGORY = 'Cardbooru/Text'
     FUNCTION = 'concatenate'
     RETURN_TYPES = ('STRING',)
-    RETURN_NAMES = ('text',)
+    RETURN_NAMES = ('STRING',)
     DESCRIPTION = 'Join three strings in order without cleanup.'
 
     @classmethod

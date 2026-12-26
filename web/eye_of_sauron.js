@@ -6,6 +6,7 @@ import { readLiveSampler, workflowChanges, workflowSnapshot } from "./workflow_r
 import { addWatchSettings } from "./watch_settings.js";
 import { findWatchPath, showWatchSpotlight, watchColors } from "./watch_spotlight.js";
 import { bindNodeTitleHelp } from "./node_help.js";
+import { createWatchEye, createFloatingWatchEye, watchCanvasBounds, watchEyeState } from "./watch_eye.js";
 
 const referenceKey = "cardbooru_workflow_reference";
 const settingsKey = "cardbooru_watch_settings";
@@ -164,6 +165,10 @@ app.registerExtension({
         let reading = false;
         let savedReferenceLoad = null;
         let comparison = 0;
+        let checking = false;
+        let watchResult = "idle";
+        let executionFailed = false;
+        let eye = null;
         let cancelReferenceDialog = null;
         const activeExecutions = new Map();
         const executionEndEvents = ["execution_success", "execution_error", "execution_interrupted"];
@@ -172,14 +177,23 @@ app.registerExtension({
             return node.graph?.rootGraph ?? node.graph;
         }
 
+        function updateEye() {
+            eye?.setState(watchEyeState({
+                failed: executionFailed, reading, checking, result: watchResult,
+                running: activeExecutions.size > 0, hasReference: !!node.properties?.[referenceKey],
+            }));
+        }
+
         function checkExecutionStart({detail}) {
             const graph = ownerGraph();
             if (!graph || !detail?.prompt_id || !detail.workflow_id || detail.workflow_id !== graph.id) return;
             activeExecutions.set(detail.prompt_id, graph);
+            executionFailed = false;
+            updateEye();
             if (!reading && node.properties?.[referenceKey]) void compare(undefined, graph);
         }
 
-        function checkExecutionEnd({detail}) {
+        function checkExecutionEnd({detail, type}) {
             const graph = ownerGraph();
             if (!detail?.prompt_id) return;
             const startedGraph = activeExecutions.get(detail.prompt_id);
@@ -187,6 +201,9 @@ app.registerExtension({
             // Prefer the workflow identity on the event. If the terminal event
             // omits it, only accept a prompt previously matched at execution_start.
             if (!graph || (detail.workflow_id ? detail.workflow_id !== graph.id : startedGraph !== graph)) return;
+            if (type === "execution_error") executionFailed = true;
+            else if (type === "execution_success") executionFailed = false;
+            updateEye();
             if (!reading && node.properties?.[referenceKey]) void compare(undefined, graph);
         }
 
@@ -213,6 +230,7 @@ app.registerExtension({
             delete node.properties[referenceKey];
             savedReferenceLoad = null;
             comparison++;
+            checking = false;
             status = "";
             refreshLabel();
             setLog("idle");
@@ -224,17 +242,26 @@ app.registerExtension({
             upload.setAttribute("aria-label", upload.textContent);
             upload.disabled = reading;
             refreshButton.disabled = reading || !saved;
+            updateEye();
             node.setDirtyCanvas?.(true, true);
         }
-        function fitSize() {
+        function fitSize({initial = false, preserveHeight = false} = {}) {
+            if (!node.size) return;
+            // Establish the width before measuring the responsive eye panel.
+            if (initial) node.setSize([280, node.size[1]]);
             const minimum = node.computeSize?.();
-            if (node.size && minimum) node.setSize([Math.max(320, node.size[0]), minimum[1]]);
+            if (!minimum) return;
+            const width = node.size[0];
+            const height = preserveHeight ? Math.max(node.size[1], minimum[1]) : minimum[1];
+            node.setSize([width, height]);
         }
         const configure = node.onConfigure;
         node.onConfigure = function (...args) {
             const result = configure?.apply(this, args);
             status = "";
             activeExecutions.clear();
+            executionFailed = false;
+            checking = false;
             savedReferenceLoad = null;
             comparison++;
             const saved = node.properties?.[referenceKey];
@@ -242,7 +269,9 @@ app.registerExtension({
                 const {snapshot, ...link} = saved;
                 node.properties[referenceKey] = link;
             }
-            fitSize();
+            watchResult = "idle";
+            syncEyeVisibility();
+            fitSize({preserveHeight: true});
             refreshLabel();
             setLog("idle");
             if (node.properties?.[referenceKey]) {
@@ -591,8 +620,12 @@ app.registerExtension({
                 content.append(message);
             }
         }
+        // Native LiteGraph BooleanWidget draws at x=15 and width-15.
+        // The DOM widget has 4px margin; add 11px internal horizontal padding.
+        const nativeInset = 15, domMargin = 4;
+        const horizontalPadding = nativeInset - domMargin;
         const box = document.createElement("div");
-        box.style.cssText = `display:flex;flex-direction:column;gap:6px;padding:6px 0 4px;box-sizing:border-box;font:${node.innerFontStyle || "12px Inter, sans-serif"}`;
+        box.style.cssText = `display:flex;flex-direction:column;justify-content:center;height:100%;gap:6px;padding-inline:${horizontalPadding}px;box-sizing:border-box;font:${node.innerFontStyle || "12px Inter, sans-serif"}`;
         const row = document.createElement("div");
         row.style.cssText = "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%";
         box.append(upload, row);
@@ -608,7 +641,81 @@ app.registerExtension({
             if (button !== refreshButton) button.setAttribute("aria-haspopup", "dialog");
             row.append(button);
         }
+        // Keep native widgets in their visual order: reference controls,
+        // toggle, and a separate, collapsible animation panel.
+        // This node has no sockets; avoid reserving an empty socket row.
+        node.widgets_start_y = 6;
+        function fixedDOMWidget(name, element, height, margin = domMargin) {
+            const widget = node.addDOMWidget(name, "cardbooru", element, {
+                serialize: false, margin, getMinHeight: height, getMaxHeight: height,
+            });
+            widget.computeSize = width => [width, height()];
+            widget.computeLayoutSize = () => ({
+                minWidth: 0, minHeight: height(), maxHeight: height(),
+            });
+            return widget;
+        }
+        fixedDOMWidget("cardbooru_watch_controls", box, () => 70);
+
+        function showEye() {
+            return node.properties?.[settingsKey]?.showEye !== false;
+        }
+        function linkEye() {
+            return node.properties?.[settingsKey]?.linkEye !== false;
+        }
+        function activeGraph() {
+            const graph = ownerGraph();
+            return !!graph && (app.graph?.rootGraph ?? app.graph) === graph;
+        }
+        // Persist the UI preference as a property, not as an execution input.
+        // Existing workflows keep their previous Settings preference.
+        const eyeToggle = node.addWidget("toggle", "show_tamagotchi", showEye(), value => {
+            const prefs = (node.properties ??= {})[settingsKey] ??= {};
+            prefs.showEye = !!value;
+            syncEyeVisibility();
+            fitSize();
+            node.graph?.change?.();
+            node.setDirtyCanvas?.(true, true);
+        }, {serialize: false});
+        eyeToggle.options = {...eyeToggle.options, serialize: false};
+        const linkToggle = node.addWidget("toggle", "link_tamagotchi", linkEye(), value => {
+            const prefs = (node.properties ??= {})[settingsKey] ??= {};
+            prefs.linkEye = !!value;
+            syncEyeVisibility();
+            fitSize();
+            node.graph?.change?.();
+            node.setDirtyCanvas?.(true, true);
+        }, {serialize: false});
+        linkToggle.options = {...linkToggle.options, serialize: false};
+
+        const eyePanel = document.createElement("div");
+        eyePanel.style.cssText = `display:flex;align-items:center;justify-content:center;height:100%;padding-inline:${horizontalPadding}px;box-sizing:border-box`;
+        eye = createWatchEye(() => linkEye()
+            ? !node.flags?.collapsed && activeGraph()
+            : floating.isVisible(),
+            () => node.bgcolor || globalThis.LiteGraph?.NODE_DEFAULT_BGCOLOR || "#353535",
+            () => !linkEye());
+        eyePanel.append(eye.element);
+        const floating = createFloatingWatchEye(eye.element, eyePanel, activeGraph,
+            () => watchCanvasBounds(app.canvas?.canvas));
+        // The bezel fills the same width as the toggle. Preserve the 4:3
+        // screen, including 18px of frame, 6px external and 8px DOM spacing.
+        const eyeHeight = () => showEye() && linkEye() ? Math.ceil(
+            Math.max(0, node.size[0] - 2 * nativeInset - 18) * 3 / 4 + 18 + 6 + 2 * domMargin
+        ) : 0;
+        const eyeWidget = fixedDOMWidget("cardbooru_watch_tamagotchi", eyePanel, eyeHeight);
+
+        function syncEyeVisibility() {
+            eyeToggle.value = showEye();
+            linkToggle.value = linkEye();
+            eyeWidget.hidden = !showEye() || !linkEye();
+            floating.setDetached(showEye() && !linkEye());
+            eye?.setEnabled(showEye());
+            updateEye();
+        }
         function setLog(state) {
+            watchResult = state;
+            updateEye();
             const [background, border] = logColors[state] ?? ["", ""];
             logButton.style.backgroundColor = background;
             logButton.style.borderColor = border;
@@ -620,10 +727,13 @@ app.registerExtension({
             const content = panel?.content;
             const saved = node.properties?.[referenceKey];
             if (reading || status || !saved) {
+                checking = false;
                 setLog(status ? "error" : "idle");
                 if (content) content.textContent = reading ? "Reading workflow…" : status || "Choose a workflow PNG or JSON first.";
                 return;
             }
+            checking = true;
+            updateEye();
             if (content) content.textContent = "Comparing workflows…";
             try {
                 const snapshot = await resolveSnapshot(saved);
@@ -703,6 +813,11 @@ app.registerExtension({
             } catch (error) {
                 if (check === comparison && saved === node.properties?.[referenceKey]) setLog("error");
                 if (content) content.textContent = `Could not compare workflows: ${error.message}`;
+            } finally {
+                if (check === comparison) {
+                    checking = false;
+                    updateEye();
+                }
             }
         }
         logButton.onclick = () => void compare(openPanel("Workflow log"));
@@ -724,25 +839,26 @@ app.registerExtension({
             if (!panel.dialog.open) return;
             addWatchSettings(panel, node.properties?.[settingsKey] ?? {}, reference,
                 workflowSnapshot((ownerGraph() ?? app.graph).serialize()), value => {
-                    (node.properties ??= {})[settingsKey] = value;
+                    (node.properties ??= {})[settingsKey] = {...node.properties[settingsKey], ...value};
                     node.graph?.change?.();
                     void compare();
                 }, app.canvas?.constructor?.node_colors ?? globalThis.LGraphCanvas?.node_colors);
         };
-        const controlsHeight = 72;
-        const controls = node.addDOMWidget("cardbooru_watch_controls", "cardbooru", box, {
-            serialize: false, getMinHeight: () => controlsHeight, getMaxHeight: () => controlsHeight,
-        });
-        controls.computeSize = width => [width, controlsHeight];
-        fitSize();
+        syncEyeVisibility();
+        fitSize({initial: true});
         api.addEventListener("execution_start", checkExecutionStart);
-        for (const event of executionEndEvents) api.addEventListener(event, checkExecutionEnd);
+        const endHandlers = new Map(executionEndEvents.map(type => [type,
+            event => checkExecutionEnd({detail: event.detail, type})]));
+        for (const [type, handler] of endHandlers) api.addEventListener(type, handler);
         const removed = node.onRemoved;
         node.onRemoved = function (...args) {
             liveWatchNodes.delete(this);
             cancelReferenceDialog?.();
             api.removeEventListener("execution_start", checkExecutionStart);
-            for (const event of executionEndEvents) api.removeEventListener(event, checkExecutionEnd);
+            for (const [type, handler] of endHandlers) api.removeEventListener(type, handler);
+            floating.destroy();
+            eye?.destroy();
+            eye = null;
             activeExecutions.clear();
             savedReferenceLoad = null;
             comparison++;

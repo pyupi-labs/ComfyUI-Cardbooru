@@ -3,7 +3,7 @@ import { api } from "../../scripts/api.js";
 import { closeOnBackdropClick, showCenteredDialog } from "./dialog.js";
 import { styleButton } from "./button_style.js";
 
-const identityRequests = new Map();
+const modelIdentityCache = new Map();
 const modelTooltipStyle = "position:fixed;inset:auto;margin:0;padding:10px 12px;max-width:min(320px,80vw);box-sizing:border-box;white-space:pre-line;background:#242424;color:#eee;border:1px solid #777;border-radius:6px;font:12px/1.6 sans-serif;box-shadow:0 4px 14px #0006";
 
 function infoTooltip(dialog, icon, text) {
@@ -37,14 +37,14 @@ function infoTooltip(dialog, icon, text) {
     icon.dispose = () => popup?.remove();
 }
 function identifyModel(filename) {
-    const cached = identityRequests.get(filename);
-    if (cached && cached.expires > Date.now()) return cached.promise;
+    const cached = modelIdentityCache.get(filename);
+    if (cached) return cached;
     const promise = api.fetchApi(`/cardbooru/model-info?filename=${encodeURIComponent(filename)}`)
         .then(response => {
             if (!response.ok) throw new Error('Model information is unavailable.');
             return response.json();
-        });
-    identityRequests.set(filename, {promise, expires: Date.now() + 60000});
+        }).finally(() => modelIdentityCache.delete(filename));
+    modelIdentityCache.set(filename, promise);
     return promise;
 }
 
@@ -207,9 +207,9 @@ function openModelHelp(models, presets, filename) {
             rows.splice(rows.findIndex(entry => entry.row === detected), 1);
             detected = undefined;
         }
-        const current = models.find(model => model.filename === (identity?.preset_filename ?? connected));
+        const current = models.find(model => model.filename === identity?.preset_filename);
         if (identity && !current) {
-            detected = addRow({...identity, local_filename: connected});
+            detected = addRow({...identity, url: null, preset_filename: null, local_filename: connected});
             rows.sort((a, b) => a.model.name.localeCompare(b.model.name, undefined, {numeric: true, sensitivity: "base"}));
             list.replaceChildren(...rows.map(entry => entry.row));
         }
@@ -315,7 +315,7 @@ app.registerExtension({
                 const number = ++requestNumber;
                 requestedFile = file;
                 identity = undefined;
-                pending = !!file && !presets[file.split(/[\\/]/).pop().toLowerCase()];
+                pending = !!file;
                 if (!pending) return;
                 identifyModel(file).then(result => {
                     if (number !== requestNumber) return;
@@ -363,7 +363,7 @@ app.registerExtension({
                     dialog.updateConnectedModel(filename, identity, pending);
                     shownFilename = displayKey;
                 }
-                const resolvedFilename = identity?.preset_filename ?? filename;
+                const resolvedFilename = identity?.preset_filename;
                 const modelPresets = presets[resolvedFilename];
                 if (!filename) { previousFilename = undefined; return; }
 

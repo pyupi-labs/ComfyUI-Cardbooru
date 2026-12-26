@@ -73,7 +73,7 @@ Examples (steps / CFG):
 
 Click **?** in the title for the searchable model list. Green checks indicate presets; yellow warnings indicate no presets. Hover or click a status icon to see its settings. The information icon opens the model's Civitai version.
 
-The panel identifies models by filename, then by cached SHA256 for renamed files. The first hash scan can take a moment. Unknown hashes may be checked through Civitai; only the hash is sent. [Identification and cache details](docs/supported-models.md#identification-and-cache).
+The panel matches local SHA256 hashes against its built-in catalog, regardless of filename. The first hash scan can take a moment. Identification runs locally. Unrecognized models use manual settings. [Identification and cache details](docs/supported-models.md#identification-and-cache).
 
 `denoise` defaults to **1.0** and is editable from **0.0 to 1.0**. Set it separately for Hires Fix refinement. Automatic identification is designed for the core diffusion-model loader; other loaders can use manual steps and CFG.
 
@@ -101,6 +101,31 @@ Selecting a ratio uses the smallest matching preset, including rotated sizes: **
 Preset rows show the ratio, first-pass dimensions, reference **1.25×** dimensions, and first-pass MP. Selecting a row applies only the first-pass size; upscaling remains a separate workflow step. See the [Anima model card](https://huggingface.co/circlestone-labs/Anima#user-content-generation-settings) for model guidance.
 
 With an IMAGE connected and `use_image_size = true`, the outputs and fields update after execution. Manual edits, MP changes, ratio selection, presets, and Swap Resolution disable that switch; enable it again to read an image on the next run. With no image connected, the manual dimensions are used.
+
+</details>
+
+<details>
+<summary><strong>Cardbooru · Tile Calculator</strong></summary>
+
+Calculate integer `tile_width` and `tile_height` for Ultimate SD Upscale without loading a model or resizing an image, and pass through the selected FLOAT `upscale_by`.
+
+- Connect an IMAGE from the stage **before** USDU, or enter `width` and `height` in the advanced controls (both default to 1024; set either to 0 to require an image). A connected image takes precedence over both dimensions. You can also connect width/height from **Image Size**.
+- Connect all three outputs (`upscale_by`, `tile_width`, `tile_height`) to the corresponding USDU inputs (convert `upscale_by` to an input if needed). The multiplier defaults to 2.0. Match `tile_padding` separately (default 32). The compact summary shows the recommended tile resolution, its megapixels and estimated redraw grid.
+- Set the nominal tile bounds (768–1536 by default), alignment (8 by default, also supports stronger multiples such as 32 or 64), and choose square or rectangular tiles. Incompatible limits produce a clear error.
+
+| Optimization | Behavior |
+| --- | --- |
+| Performance | Minimize redraw count, then estimated total sampling area. |
+| Balanced (default) | Balance redraw count, total sampling area and per-tile area; softly favor the 1–1.6 MP range for uniform sampling. |
+| Quality | Minimize redraw count, then favor larger useful tiles with up to 15% extra nominal grid coverage preferred; penalize thin partial tiles. |
+
+Example: 960 × 1344, upscale 2.0, padding 32, with Balanced and square tiles disabled, produces **960 × 1344** tiles and a **2 × 2** grid (4 redraws). The estimated uniform sampling size is 992 × 1376 (~1.36 MP). Square Balanced chooses 960 × 960 (6 redraws), reducing per-tile sampling area.
+
+The calculator follows [Ultimate SD Upscale FLS + LLLite](https://github.com/Lebensignal/ComfyUI-UltimateSDUpscale-FLS-LLLite) (verified against commit 31f3051): the target dimensions are rounded **up** to multiples of 8, grid dimensions are ceiling divisions by nominal tile size, and uniform sampling dimensions are each tile dimension plus padding rounded up to 8. Padding adds context without changing grid stride; non-uniform sampling can use differently sized crops. The count excludes seam-fix passes and assumes redraw is enabled; it is per image, not a batch total.
+
+[Anima](https://huggingface.co/circlestone-labs/Anima#user-content-generation-settings) resolution guidance informs the Balanced heuristic, but does not prescribe a tile-resolution optimum. The 1–1.6 MP preference is a practical Cardbooru choice, not a published Tile Repair requirement. The nominal maximum does not cap padded sampling dimensions. Tune bounds and padding for your diffusion model and available VRAM; the separate pixel upscaler does not determine this diffusion tile grid. Actual memory and quality are not guaranteed.
+
+With no image and no manual source dimensions, the summary asks you to connect an image. Valid manual inputs show an immediate estimate. A direct IMAGE connection from **Load Image + Prompts** also updates the estimate automatically when its selected file or calculator settings change, reusing the loader's metadata read. The source dimensions also update the unlinked width and height controls; when the image is disconnected, these retain the last detected dimensions for manual adjustment. Other linked values and image-producing nodes require execution. The final calculation always uses the actual IMAGE tensor dimensions, not the header estimate. Click **?** for help.
 
 </details>
 
@@ -151,6 +176,10 @@ Compare the current workflow against a reference without connecting the node to 
 - **Log** shows detected changes (green: unchanged, yellow: changes/additions, red: removals/replacements or errors). Checks run when execution starts and ends; **Refresh** also reloads a linked saved workflow after you save it.
 - **Settings** lets you exclude nodes by type, title, color or group. KSampler seeds are ignored in randomize, increment and decrement modes, but tracked in fixed mode.
 
+The optional animated eye displays the latest watch state without text or additional controls: gray **Idle** (no reference), green **Normal** (unchanged), yellow **Warning** (changes or additions), red **Critical** (removals, replacements or comparison errors), blue **Scanning** (reading or comparing), orange **Vigilance** (a clean referenced workflow is running), and purple **Fury** (an execution error reported for this workflow). Existing warnings and critical changes take precedence over Vigilance. Fury remains until the next run or a successful execution; cancellations and errors in other workflows do not trigger it. Errors rejected before execution begins are not currently detected by the eye.
+
+Use **show_tamagotchi** to hide or restore the eye. With **link_tamagotchi** enabled (default), the eye stays inside the node and its frame adapts to the node color. Disable linking to display the same animated eye in the lower-left corner of the active workflow, with a rounded shell matching the node color. It fades out when the pointer crosses it without blocking workflow interactions. If multiple eyes are detached in the same workflow, the first occupies the corner. The setting is saved with the workflow, and hiding the eye does not disable comparisons or the Log.
+
 **Manage cache** lists local references, their creation dates and storage sizes. You can reuse or hold **Delete** to permanently remove any reference, even one in use. **Delete selection** only unlinks it; **Delete checkpoint** removes its cached file. Both actions keep the chooser open. Use **Back** in Manage cache to return to the chooser. Save your workflow to retain its selected reference.
 
 Snapshots are stored in ComfyUI's `user/cardbooru/eye-of-sauron/` directory, outside the custom node installation. Deleting a cached reference can break links in saved or exported workflows. There is no automatic cleanup.
@@ -159,9 +188,9 @@ The comparison focuses on node IDs, types and widget values, not all links, bypa
 
 </details>
 
-## Concatenate
+## Text
 
-Find these nodes under **Cardbooru / Concatenate**.
+Find these nodes under **Cardbooru / Text**.
 
 <details>
 <summary><strong>Concatenate · Clean</strong></summary>

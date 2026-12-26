@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-cardbooru"
 description = "Browse PNG character cards, reuse and format prompts, configure generation settings, select image stages, and monitor workflow changes in ComfyUI."
-version = "0.1.4"
+version = "0.1.5"
 license = { file = "LICENSE" }
 # ComfyUI already provides Pillow and aiohttp.
 dependencies = []
